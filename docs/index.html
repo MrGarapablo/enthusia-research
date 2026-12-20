@@ -20,6 +20,7 @@ figcaption{grid-column:1/-1;color:#c5d1dc;font-size:.95rem}
 <p>Research notes and tools for studying the original PS2 game's files and physics. This project does not recompile the game or provide a playable PC port. GT4 Revisited is a separate project used to test conversions.</p>
 <p>Follow the Dauer EB110 SS from disc entry 485 to a vehicle record, or <a href="#tracks">explore the track formats</a> through Route de la Seine.</p>
 <a href="https://github.com/MrGarapablo/enthusia-research#setup">Set up Python</a> ·
+<a href="https://github.com/MrGarapablo/enthusia-research/blob/main/RESEARCH.md">Continue the research</a> ·
 <a href="https://github.com/MrGarapablo/enthusia-research/blob/main/TOOLS.md">Tool reference</a> ·
 <a href="#contribute">Submit a pull request</a>
 </header>
@@ -128,7 +129,10 @@ Dauer EB110 SS    13 / 20                 Ford GT 0 / 20
 Lancer Evo WRC    44 / 40                 WRC 13 / 18
 R34 Nür (412)     31 / 28                 R34 0 / 3</pre>
 <p>Racing cars land close to GT4's own scale. Street cars with wings receive considerably more downforce than GT4 gives them. On Test Course with the AI driver for 99 s (GT4R 0.2.2, GT4 PAL), the R8 Goh's top speed fell from 346.6 to 332.6 km/h. The R34 S-tune changed from 294.9 to 295.8 km/h.</p>
-<aside>Pass <code>--aero-donante</code> to keep the donor's aerodynamics instead. Cornering grip has not yet been measured in a driving test. The EB110 and SLR moving parts may add lift on top of the static value.</aside>
+<aside>Pass <code>--aero-donante</code> to keep the donor's aerodynamics instead. Cornering grip remains unmeasured.</aside>
+<h3 id="eb110-wing">Does the EB110 wing add downforce twice?</h3>
+<p>In Enthusia the wing animation does not affect the force calculation. In GT4R the tested donor, <code>_3000gt_mr_95</code>, has a zero moving-wing coefficient at <code>RACINGMODIFY +0x1C</code>. The wing deploys without adding a second contribution. The Ford GT in the table above is a reference car. Check the coefficient again if you change donors.</p>
+<p>On Test Course the EB110 reached 332.6 km/h with donor aerodynamics and 329.4 km/h with the Enthusia conversion. <a href="https://github.com/MrGarapablo/enthusia-research/blob/main/RESEARCH.md">Reproduce both exports and inspect the evidence</a>.</p>
 </section>
 <section id="gt4r"><h2>05 / Exporting to GT4R</h2>
 <p>The <a href="https://github.com/MrGarapablo/enthusia-research#reproduce-the-eb110-example">README example</a> limits the pack to entry 485. With no selection the exporter builds six packs containing 92 cars selected against the PAL roster. <code>--todos</code> expands this to 211. Start with one car and use a fresh destination every time.</p>
@@ -182,4 +186,6 @@ R34 Nür (412)     31 / 28                 R34 0 / 3</pre>
 <footer id="credits"><h2>Acknowledgements</h2>
 <p>Thanks to Nenkai for <a href="https://github.com/Nenkai/EnthusiaVolumeFS">EnthusiaVolumeFS</a> (volume layout and vehicle records), real-xp for <a href="https://github.com/real-xp/Enthusia-Notes">Enthusia-Notes</a> (executable analysis), ravenDS for <a href="https://github.com/ravenDS/enthusia-importer">enthusia-importer</a> (model research), and matt-pulsipher and contributors for <a href="https://github.com/matt-pulsipher/GT4-revisited">GT4 Revisited and gt4tool</a>.</p>
 <p>Tools adapted from MrGarapablo’s GT3R and GT4R toolkits. Thanks to NumPy, Pillow, SciPy, trimesh and FFmpeg. See the <a href="https://github.com/MrGarapablo/enthusia-research#acknowledgements">README</a> for additional credits.</p>
+<p>GS addressing tables adapted from <a href="https://github.com/PCSX2/pcsx2/blob/v2.8.2/pcsx2/GS/GSTables.cpp">PCSX2</a>, © 2002–2026 PCSX2 Dev Team (GPL-3.0-or-later).</p>
+<p>Original text and tables © 2026 MrGarapablo and contributors, <a rel="license" href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>. Code: GPL-3.0-or-later. Screenshots, game assets, logos and trademarks are excluded. <a href="https://github.com/MrGarapablo/enthusia-research#licensing">Licenses and attribution</a>.</p>
 </footer></html>

@@ -1,4 +1,8 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+# GS addressing tables: Copyright 2002-2026 PCSX2 Dev Team.
+# Adapted to Python by Enthusia Research contributors, 2026-12-20.
+# Source: https://github.com/PCSX2/pcsx2/blob/v2.8.2/pcsx2/GS/GSTables.cpp
 """Exploración de texturas de VRAM GS, a partir de TEX0 del CSV de gs_inspect.
 
 Uso: python -I gs_texturas.py VRAM.bin vertices_gif.csv DIRECTORIO_NUEVO HOJA.png

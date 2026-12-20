@@ -8,6 +8,8 @@ This is a research archive about the PS2 game's file formats, cars, tracks and p
 
 Two starting points: follow the 1995 Dauer EB110 SS from entry 485 to a GT4R car record, or [study Route de la Seine](https://mrgarapablo.github.io/enthusia-research/#tracks) to see how road geometry, scenery and draw state fit together.
 
+**Continuing the research?** [Reproduce the EB110 experiment](RESEARCH.md) to trace a vehicle field from disc to track, check the offset table and pick an open question.
+
 ## Setup
 
 Use Python 3.10+ and your own copy of Enthusia NTSC-U (SLUS-20967). Only the GT4R steps require GT4 PAL and matching `gt4r` and `gt4tool` binaries from [GT4R 0.2.2](https://github.com/matt-pulsipher/GT4-revisited/releases/tag/v0.2.2). Run these Linux examples from the repository root.
@@ -56,6 +58,14 @@ python -m unittest discover -s tests -v
 ```
 
 Please report bugs in [Issues](https://github.com/MrGarapablo/enthusia-research/issues) and share research in [Discussions](https://github.com/MrGarapablo/enthusia-research/discussions). Keep game files, extracted assets and personal paths out of submissions.
+
+## Licensing
+
+- **Code**, including tests and code examples: [GNU GPL version 3](LICENSE) or, at your option, any later version (`GPL-3.0-or-later`). Copyright © 2026 MrGarapablo and contributors. Distributed without warranty, including any implied warranty of merchantability or fitness for a particular purpose.
+- **Original documentation**, including the prose and tables in Markdown and on GitHub Pages: [Creative Commons Attribution 4.0 International](https://creativecommons.org/licenses/by/4.0/) (`CC-BY-4.0`, [legal text](CC-BY-4.0.txt)). Suggested credit: “[Enthusia Research](https://github.com/MrGarapablo/enthusia-research) by MrGarapablo and contributors, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).” Link to the source and license, retain notices and indicate any changes.
+- **Screenshots, game assets, logos and trademarks** are excluded from these grants. Third-party material retains its own terms. No rights to the games or their extracted content are granted here.
+
+The GS addressing tables in [`gs_texturas.py`](enthusia/tools/gs_texturas.py) are based on [PCSX2 v2.8.2, `GSTables.cpp`](https://github.com/PCSX2/pcsx2/blob/v2.8.2/pcsx2/GS/GSTables.cpp), © 2002–2026 PCSX2 Dev Team, GPL-3.0-or-later. The tables were adapted to Python for this texture reader.
 
 ## Acknowledgements
 

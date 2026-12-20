@@ -1,5 +1,7 @@
 # Contributing
 
+Start with the [research walkthrough and open questions](RESEARCH.md). Submit only work you can share under the [project licenses](README.md#licensing): GPL-3.0-or-later for code and CC BY 4.0 for original documentation. Identify third-party sources and retain their notices.
+
 Maintainers prefix version commits with `vYYYYMMDD_HHMM` using local time, for example `v20261220_1547 Document track draw state`. Contributors can use ordinary descriptive commit titles on their branches.
 
 Pull requests are welcome, including documentation corrections and small reproducible findings. Fork the repository, create a branch, and open a PR against `main`. Use a draft if you want feedback on an interpretation.
