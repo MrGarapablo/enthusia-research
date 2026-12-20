@@ -1,0 +1,322 @@
+"""Carretera RNW4 de GT4R para un circuito cerrado de dos bordes."""
+import struct
+
+import numpy as np
+
+
+def circuito(ranuras):
+    """Tabla de GT4: la carretera va en la ranura 55 de 64."""
+    data = bytearray(256)
+    for i, bloque in sorted(ranuras.items()):
+        struct.pack_into("<I", data, 4*i, len(data))
+        data.extend(bloque)
+        data.extend(bytes(-len(data) % 64))
+    return data
+
+
+def carretera(largo, centros, derecha, distancias, plazas, perfiles, *, sectores=(), luz_s=None, tuneles=(), mojado=False,
+              abierto=False, salida=0.0, meta=0.0):
+    """RNW4 de dos bordes. `abierto`: carretera punto a punto (sin unir el final con el principio), con la línea de
+    salida en `salida` (+0x18) y la meta en `meta` (+0x1C), distancias desde el principio de la carretera, como la
+    recta de Las Vegas de GT4 (meta a 399,7 m de 817,1 m)."""
+    n = len(centros)
+    buf = bytearray(0xa0)
+    struct.pack_into("<4sI8xIfff", buf, 0, b"RNW4", 0, 9, largo, salida, meta)
+
+    def tabla(offset, formato, filas):
+        buf.extend(bytes(-len(buf) % 16))
+        pos = len(buf)
+        if offset:
+            struct.pack_into("<I", buf, offset, pos)
+        for fila in filas:
+            buf.extend(struct.pack("<"+formato, *fila))
+        return pos
+
+    if sectores:
+        pos_sec = tabla(None, "f", [(float(x),) for x in sectores])
+        tabla(0x58, "2I", [(len(sectores), pos_sec)])
+        struct.pack_into("<H", buf, 0x38, 1)
+
+    tabla(0x5c, "4f", plazas)
+    pasos = 4
+    puertas_3d, filas, margenes = [], [], []
+    for i, (p, q, perfil) in enumerate(zip(centros, derecha, perfiles)):
+        x, y = np.array(perfil).T
+        if not x[0] < 0 < x[-1]:
+            raise ValueError(f"Sección sin dos bordes en {distancias[i]}")
+        if i % pasos == 0:
+            p = p.copy()
+            p[1] += np.interp(0, x, y)
+            puertas_3d.append((*tuple(p+(x[0]-1)*q), *p, *tuple(p+(x[-1]+1)*q), distancias[i]))
+            p = centros[i]
+        # La calzada continúa bajo la barrera. Los puntos intermedios
+        # reproducen el peralte y la subida al piano sin paredes verticales.
+        # La IA simple centra el coche en la franja del mismo material.
+        # Separar el arcén de la pista, sobre todo en las escapatorias.
+        izq = x[x < 0].max()
+        der = x[x > 0].min()
+        margenes.append((izq > x[0], der < x[-1]))
+        izq = max(izq, x[0]+.6)
+        der = min(der, x[-1]-.6)
+        lateral = np.r_[np.linspace(x[0], izq, 4), np.linspace(izq, der, 11)[1:],
+                        np.linspace(der, x[-1], 4)[1:]]
+        fila = p+lateral[:, None]*q
+        fila[:, 1] += np.interp(lateral, x, y)
+        filas.append(fila)
+    tabla(0x60, "10f", puertas_3d)
+    ancho = len(filas[0])
+    vertices = np.vstack(filas)
+    bajo, alto = vertices.min(0), vertices.max(0)
+    struct.pack_into("<6f", buf, 0x20, *bajo, *alto)
+    if luz_s is not None:
+        v_rows = []
+        for i, fila in enumerate(filas):
+            f = luz_s(distancias[i])
+            b_sun = max(0, min(255, round(255 * f)))
+            b_sky = max(0, min(127, round(127 * f)))
+            for v in fila:
+                v_rows.append((*v, -1, b_sun, b_sky))
+        tabla(0x74, "3fhBB", v_rows)
+    else:
+        tabla(0x74, "3fhBB", [(*v, -1, 255, 127) for v in vertices])
+
+    # El índice del muro apunta al comienzo de una arista orientada.
+    # Cadenas cerradas de GT4R: la primera lleva su longitud en la etiqueta y la última -longitud. En un circuito,
+    # una cadena por borde; en una carretera abierta, una sola que sigue un borde hacia delante y vuelve por el otro
+    # (las tapas de los extremos cierran la carretera). Los índices de vecindad apuntan, como en el circuito, al
+    # vértice j del primer borde y al de la fila j+1 del segundo.
+    muros = []
+    cadenas = ([[(i, -1) for i in range(n)] + [(i, 0) for i in reversed(range(n))]] if abierto
+               else [[(i, -1) for i in range(n)], [(i, 0) for i in reversed(range(n))]])
+    for cadena in cadenas:
+        for j, (i, lado) in enumerate(cadena):
+            tag = len(cadena) if j == 0 else -len(cadena) if j == len(cadena)-1 else 0
+            muros.append((*filas[i][lado], tag & 0xffff))
+    tabla(0x84, "3fI", muros)
+    indices = []
+    caras = []
+    for i in range(n - 1 if abierto else n):
+        # Ambos lados, también cuatro intervalos antes y después del coche.
+        inicio = len(indices)
+        if abierto:
+            # Ida en j y vuelta en la fila j+1, en la misma cadena; cerca de los extremos, también sus tapas
+            # (la arista n-1 -> n al final y la 2n-1 -> 0 al principio), para que el coche no salga por ellas.
+            for j in sorted({min(max(j, 0), n - 2) for j in range(i-4, i+5)}):
+                indices.extend([(j,), (2*n-2-j,)])
+            if i >= n - 6:
+                indices.append((n - 1,))
+            if i <= 4:
+                indices.append((2*n - 1,))
+        for j in range(i-4, i+5) if not abierto else ():
+            indices.extend([(j % n,), (n+(-j-2) % n,)])
+        flags = inicio | ((len(indices)-inicio) << 24)
+        en_tunel = any(s0 <= distancias[i] <= s1 for s0, s1 in tuneles)
+        road_flags = 0x08 if en_tunel else (0x02 if mojado else 0)
+        for k in range(ancho-1):
+            a, b = ancho*i+k, ancho*((i+1) % n)+k
+            material = int((k < 3 and margenes[i][0]) or (k >= ancho-4 and margenes[i][1]))
+            mat_kind = material | (road_flags << 8)
+            caras.extend([(a, a+1, b, mat_kind, flags), (b, a+1, b+1, mat_kind, flags)])
+    if len(vertices) > 0xFFFF or len(caras) > 0xFFFF:
+        raise ValueError(f"RNW4 con {len(vertices)} vértices y {len(caras)} caras: el máximo es 65535 (índices de 16 bits)")
+    tabla(0x78, "4HI", caras)
+    tabla(0x8c, "h", indices)
+    struct.pack_into("<I", buf, 0x88, len(indices))
+
+    # Árbol binario en preorden. Cada hoja incluye los triángulos que
+    # cruzan su caja y las puertas contiguas para el contador de vueltas.
+    cajas = vertices[np.array(caras)[:, :3]]
+    minimo, maximo = cajas.min(1), cajas.max(1)
+    nodos, hojas, puertas = [], [], []
+
+    def partir(lo, hi, ids, nivel):
+        if not nivel:
+            por_puerta = 2*(ancho-1)*pasos
+            ids_cp = sorted({(int(i)//por_puerta+k) % len(puertas_3d)
+                             for i in ids for k in (-1, 0, 1, 2)})
+            pos = tabla(None, "H", [(i,) for i in ids])
+            hojas.append((len(ids), len(ids_cp), len(puertas), 0, pos, 0))
+            puertas.extend((i,) for i in ids_cp)
+            return
+        eje = 0 if hi[0]-lo[0] > hi[2]-lo[2] else 2
+        nodos.append(((eje << 6) | 31,))
+        corte = lo[eje]+(hi[eje]-lo[eje])*31.5/64
+        izq, der = hi.copy(), lo.copy()
+        izq[eje] = der[eje] = corte
+        partir(lo, izq, ids[minimo[ids, eje] <= corte+.01], nivel-1)
+        partir(der, hi, ids[maximo[ids, eje] >= corte-.01], nivel-1)
+
+    profundidad = 10
+    partir(bajo, alto, np.arange(len(caras)), profundidad)
+    tabla(0x64, "H", puertas)
+    tabla(0x7c, "4H2I", hojas)
+    tabla(0x80, "B", nodos)
+    struct.pack_into("<3H", buf, 0x3a, len(plazas), len(puertas_3d), len(puertas))
+    struct.pack_into("<5H", buf, 0x46, len(vertices), len(caras), len(hojas),
+                     profundidad, len(muros))
+    struct.pack_into("<I", buf, 8, len(buf))
+    return buf
+
+
+def sonido_crss(centros, distancias, gradas):
+    """Bloque CRSS (slot 35) de sonido ambiental: aire exterior y público/vítores en las zonas de gradas."""
+    def pos_en(s):
+        k = int(np.argmin(np.abs(distancias - s)))
+        return tuple(float(v) for v in centros[k])
+
+    # Canales: 0=Air, 1=City, 2=Crowds (Doppler), 3=Cheer, 4=Sea
+    canales = [[] for _ in range(5)]
+    canales[0].append(((0.0, 0.0, 0.0), (0.0, 0.0, 0.0), [(0.0, 0.0, 0.0, 0.25)]))
+    for s0, s1 in gradas:
+        if s1 <= s0:
+            continue
+        ga = pos_en(s0)
+        gb = pos_en(s1)
+        n_pts = max(2, int(round((s1 - s0) / 15.0)) + 1)
+        ss = np.linspace(s0, s1, n_pts)
+        pts_crowds = [(*pos_en(x)[:1], pos_en(x)[1] + 2.0, pos_en(x)[2], 0.55) for x in ss]
+        pts_cheer = [(*pos_en(x)[:1], pos_en(x)[1] + 2.0, pos_en(x)[2], 0.35) for x in ss]
+        canales[2].append((ga, gb, pts_crowds))
+        canales[3].append((ga, gb, pts_cheer))
+
+    buf = bytearray(0x28)
+    buf[0:4] = b"CRSS"
+    list_offs = []
+    for ch in canales:
+        buf.extend(bytes(-len(buf) % 16))
+        list_offs.append(len(buf))
+        buf.extend(struct.pack("<I", len(ch)))
+        # Reservar punteros a cada emisor
+        ptrs_pos = len(buf)
+        buf.extend(bytes(4 * len(ch)))
+        for idx, (ga, gb, pts) in enumerate(ch):
+            buf.extend(bytes(-len(buf) % 16))
+            eo = len(buf)
+            struct.pack_into("<I", buf, ptrs_pos + 4 * idx, eo)
+            buf.extend(struct.pack("<I12x3f4x3f4x", len(pts), *ga, *gb))
+            for x, y, z, w in pts:
+                buf.extend(struct.pack("<4f", x, y, z, w))
+    struct.pack_into("<5I", buf, 0x14, *list_offs)
+    return bytes(buf)
+
+
+def _empaquetar_rep4(largo, registros, *, lap_variants=1):
+    """Empaqueta un bloque REP4 (slots 44 y 48) a partir de registros dict."""
+    buf = bytearray(0x48)
+    buf[0:4] = b"REP4"
+    rec_base = 0x48
+    buf.extend(bytes(0x7C * len(registros)))
+
+    def escribir_curva(pares):
+        if not pares:
+            return 0
+        buf.extend(bytes(-len(buf) % 4))
+        off = len(buf)
+        buf.extend(struct.pack("<I", len(pares)))
+        for t, val in pares:
+            buf.extend(struct.pack("<2f", float(t), float(val)))
+        return off
+
+    def constante(val):
+        return escribir_curva([(0.0, val), (0.333, val), (0.666, val), (1.0, val)])
+
+    def lineal(v0, v1):
+        return escribir_curva([(0.0, v0), (1.0, v1)])
+
+    t_max = 0.0
+    for i, r in enumerate(registros):
+        o = rec_base + 0x7C * i
+        t_max = max(t_max, float(r["end"]))
+        eye_p = [constante(c) for c in r["eye"]]
+        if "look_end" in r:
+            look_p = [lineal(a, b) for a, b in zip(r["look"], r["look_end"])]
+        else:
+            look_p = [constante(c) for c in r.get("look", (0.0, 0.0, 0.0))]
+        lens_p = constante(r["lens"])
+        off0_p = constante(0.0)
+        off1_p = constante(0.0)
+        fol0_p = constante(1.0)
+        fol1_p = constante(1.0)
+        roll_p = constante(0.0)
+        struct.pack_into("<I7f", buf, o,
+                         r["kind"], r["start"], r["end"],
+                         0.0, 0.0, 0.0, r.get("dissolve", 0.0), r.get("aperture", 8.0))
+        struct.pack_into("<9I", buf, o + 0x34, *eye_p, *look_p, lens_p, off0_p, off1_p)
+        struct.pack_into("<2f4I", buf, o + 0x5C,
+                         r.get("fov_min", 6.0), r.get("fov_max", 50.0),
+                         fol0_p, fol1_p, roll_p, roll_p)
+
+    struct.pack_into("<I", buf, 0x0C, len(buf))
+    struct.pack_into("<2f3I", buf, 0x14, float(largo), float(t_max), int(lap_variants), len(registros), rec_base)
+    return bytes(buf)
+
+
+def repeticion_rep4(largo, camaras):
+    """Genera el script de cámaras de repetición REP4 (slot 44) a partir de las cámaras de Enthusia (SEC 4).
+
+    Escribe dos vueltas completas (0..2*L) para que ReplayScript::period() sea 1*L y haga wrap
+    automáticamente en la salida y en todas las vueltas de la carrera.
+    """
+    if not camaras:
+        return None
+    # Normalizar tramos a [0, largo] ordenados por inicio (partiendo el que cruza meta si s1 <= s0).
+    base = []
+    for s0, s1, xyz, fov in camaras:
+        f = max(8.0, min(35.0, float(fov) if fov > 1.0 else 20.0))
+        if s1 > s0:
+            base.append((s0, s1, xyz, f))
+        else:
+            if s1 > 0.0:
+                base.append((0.0, s1, xyz, f))
+            if s0 < largo:
+                base.append((s0, largo, xyz, f))
+    base.sort(key=lambda x: x[0])
+    registros = []
+    for vuelta in (0, 1):
+        desp = vuelta * largo
+        for k, (s0, s1, xyz, f) in enumerate(base):
+            fin = s1 + desp
+            if vuelta == 1 and k == len(base) - 1:
+                fin += 5.0  # Garantiza int(end / L) == 2 -> period() == L
+            registros.append({
+                "kind": 4,  # mundo, siguiendo al coche (+0.4 m)
+                "start": s0 + desp,
+                "end": fin,
+                "eye": xyz,
+                "lens": f,
+                "fov_min": max(5.0, f * 0.6),
+                "fov_max": 50.0,
+            })
+    return _empaquetar_rep4(largo, registros, lap_variants=1)
+
+
+def escenicas_rep4(largo, camaras, centros, distancias):
+    """Genera cámaras escénicas (slot 48) para el fondo de los menús de carrera."""
+    if not camaras:
+        return None
+
+    def pos_en(s):
+        k = int(np.argmin(np.abs(distancias - (s % largo))))
+        p = centros[k]
+        return (float(p[0]), float(p[1]) + 1.5, float(p[2]))
+
+    paso = max(1, len(camaras) // 5)
+    seleccion = camaras[::paso][:5]
+    registros = []
+    for s0, s1, xyz, fov in seleccion:
+        s_a = s0
+        s_b = s1 if s1 > s0 else s0 + 80.0
+        f = max(15.0, min(35.0, float(fov) if fov > 1.0 else 25.0))
+        registros.append({
+            "kind": 0x10,  # por tiempo, mirando a look-at
+            "start": 0.0,
+            "end": 6.0,
+            "dissolve": 0.5,
+            "eye": xyz,
+            "look": pos_en(s_a),
+            "look_end": pos_en(s_b),
+            "lens": f,
+            "fov_min": 10.0,
+            "fov_max": 50.0,
+        })
+    return _empaquetar_rep4(largo, registros, lap_variants=0)

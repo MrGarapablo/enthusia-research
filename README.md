@@ -1,10 +1,12 @@
-# Enthusia Professional Racing · Reverse Engineering
+# Enthusia Professional Racing · Research Notes & Tools
+
+This is a research archive about the PS2 game's file formats, cars, tracks and physics. It is **not a PC port or a recompilation**. The experimental exporters target [GT4 Revisited](https://github.com/matt-pulsipher/GT4-revisited), a separate project.
 
 > **AI disclosure:** AI assistants carried out nearly all of the reverse engineering and helped write the tools and documentation. The project owner provided the discs, directed the work and tested results in-game. Treat interpretations as provisional until independently reproduced.
 
-[Technical guide](https://mrgarapablo.github.io/enthusia-re/) · [Tool reference](TOOLS.md) · [Contribute a pull request](CONTRIBUTING.md) · [Issues](https://github.com/MrGarapablo/enthusia-re/issues) · [Discussions](https://github.com/MrGarapablo/enthusia-re/discussions)
+[Technical guide](https://mrgarapablo.github.io/enthusia-research/) · [Tool reference](TOOLS.md) · [Contribute a pull request](CONTRIBUTING.md) · [Issues](https://github.com/MrGarapablo/enthusia-research/issues) · [Discussions](https://github.com/MrGarapablo/enthusia-research/discussions)
 
-Follow the 1995 Dauer EB110 SS from entry 485 on a PS2 disc to a car that GT4 Revisited can load. The guide covers the disc index, CA06 meshes, textures, suspension physics and GT4R conversion. This release focuses on the 211 race car models in the US retail version.
+Two starting points: follow the 1995 Dauer EB110 SS from entry 485 to a GT4R car record, or [study Route de la Seine](https://mrgarapablo.github.io/enthusia-research/#tracks) to see how road geometry, scenery and draw state fit together.
 
 ## Setup
 
@@ -35,15 +37,23 @@ python enthusia/tools/packs_enthusia.py "$ISO" "$GT4" "$TOOL" output/export --en
 python enthusia/tools/revision_lote.py output/export output/review
 ```
 
+## Explore tracks
+
+```sh
+python enthusia/tools/trazados.py "$ISO" output/layouts 113 117 120 121 182
+```
+
+This reads the centerlines of Autumn Hill, Route de la Seine, both Marco Strada variants and Dragon Range Downhill. See the [track tool reference](TOOLS.md#tracks) for textured OBJ export and GT4R experiments.
+
 ## Contributing
 
-**Pull requests are welcome.** [Fork this repository](https://github.com/MrGarapablo/enthusia-re/fork) and follow the [contribution guide](CONTRIBUTING.md). The automated tests use synthetic inputs, so you can run them without either game:
+**Pull requests are welcome.** [Fork this repository](https://github.com/MrGarapablo/enthusia-research/fork) and follow the [contribution guide](CONTRIBUTING.md). The automated tests use synthetic inputs, so you can run them without either game:
 
 ```sh
 python -m unittest discover -s tests -v
 ```
 
-Please report bugs in [Issues](https://github.com/MrGarapablo/enthusia-re/issues) and share research in [Discussions](https://github.com/MrGarapablo/enthusia-re/discussions). Keep game files, extracted assets and personal paths out of submissions.
+Please report bugs in [Issues](https://github.com/MrGarapablo/enthusia-research/issues) and share research in [Discussions](https://github.com/MrGarapablo/enthusia-research/discussions). Keep game files, extracted assets and personal paths out of submissions.
 
 ## Acknowledgements
 

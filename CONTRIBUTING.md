@@ -1,5 +1,7 @@
 # Contributing
 
+Maintainers prefix version commits with `vYYYYMMDD_HHMM` using local time, for example `v20261220_1547 Document track draw state`. Contributors can use ordinary descriptive commit titles on their branches.
+
 Pull requests are welcome, including documentation corrections and small reproducible findings. Fork the repository, create a branch, and open a PR against `main`. Use a draft if you want feedback on an interpretation.
 
 1. Describe the observation, what changed, and how someone else can check it. Distinguish measured values from hypotheses and conversion choices. Mention any AI assistance and what you verified independently.
@@ -13,4 +15,4 @@ Pull requests are welcome, including documentation corrections and small reprodu
 
 4. For changes affecting exported cars, include the disc region, car ID, GT4R version, command and before/after observations. If you cannot run a game test, say which checks are missing. Documentation-only changes can describe how you checked the text or links.
 
-GitHub Actions runs the synthetic suite on pushes and PRs. Passing it does not verify game compatibility. Maintainers review changes before merging; there is no automatic merge. Use [Issues](https://github.com/MrGarapablo/enthusia-re/issues) for bugs and [Discussions](https://github.com/MrGarapablo/enthusia-re/discussions) for open research questions.
+GitHub Actions runs the synthetic suite on pushes and PRs. Passing it does not verify game compatibility. Maintainers review changes before merging; there is no automatic merge. Use [Issues](https://github.com/MrGarapablo/enthusia-research/issues) for bugs and [Discussions](https://github.com/MrGarapablo/enthusia-research/discussions) for open research questions.

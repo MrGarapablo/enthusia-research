@@ -27,6 +27,37 @@ python enthusia/tools/revision_lote.py output/pack output/report
 
 `extract` without IDs extracts the entire volume. `packs_enthusia.py` without a selection builds six packs containing 92 cars; `--todos` requests all 211. Review `output/report/indice.html` and `informe.json` before installing. Inventory checks cannot detect visual defects.
 
+## Tracks
+
+Use the [README setup](README.md#setup) and the `GT4` and `TOOL` variables from the EB110 example. The first two commands only require Enthusia.
+
+```sh
+python enthusia/tools/trazados.py "$ISO" output/layouts 113 117 120 121 182
+python enthusia/tools/escenario.py "$ISO" 113 output/layouts/113.obj --texturas
+```
+
+On the US disc, the Autumn Hill OBJ test produced 93,556 vertices, 49,896 faces and 256 textures. Two draw packets remained unresolved, so the preview is incomplete.
+
+For GT4R, create a fresh, isolated profile and extract a course template from your own GT4 PAL disc:
+
+```sh
+export GT4R_DATA_DIR="$(mktemp -d)"
+"$TOOL" extract "$GT4" crs/route5 "$GT4R_DATA_DIR/template"
+BASE="$GT4R_DATA_DIR/template/crs/route5"
+python enthusia/tools/autumn_hill.py "$ISO" "$BASE" "$GT4R_DATA_DIR/mods/enth_seine" \
+  --entrada 117 --etiqueta enth_seine --nombre "Route de la Seine" --indice-elf 5
+python enthusia/tools/marco_strada.py "$ISO" "$BASE" "$GT4R_DATA_DIR/mods/marco"
+```
+
+`--indice-elf` selects the sector timing table in the US executable. It differs from the disc entry. The second exporter builds Marco Strada at night (120). Use matching GT4R tools with upstream change #687 for loading mod AI lines from the virtual filesystem. Point-to-point finishes on Dragon Range require additional engine support. The temporary profile may be removed by the operating system.
+
+| Module | Purpose |
+|---|---|
+| `trazados`, `carretera_gt4` | Reconstruct the CSL path, sample track boundaries and build RNW4 road data. |
+| `escenario`, `texturas_bg` | Read BG06 scenery, draw state, GS02 textures and section 7 palette curves. |
+| `autumn_hill`, `marco_strada` | Build experimental course mods and the dedicated nighttime variant. |
+| `gt3course`, `trk2gt3` | Shared binary writers, racing-line fitting and HUD map generation. The map uses ImageMagick when available or Pillow otherwise. |
+
 ## Script index
 
 Names below omit `.py`. Some files are helper modules, others are experimental test benches. Use `--help` on argument-based commands. The examples above are the recommended entry points.
