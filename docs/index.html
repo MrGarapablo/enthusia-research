@@ -110,7 +110,25 @@ Compression: s = 0.095   y = 0.150   α = 0.06
 <p>Below 0.07 m/s, rebound adds a quadratic factor <code>(u/0.07)²</code>. Approximate force is <code>sign(v) × √(2km) × α × g × φ</code> times that factor where applicable. The source of an auxiliary velocity in the filter remains unresolved.</p>
 <pre>python enthusia/tools/comprobar_amortiguadores.py "$ISO" "$GT4" "$TOOL"</pre>
 <p>GT4R uses a different curve. <code>amortiguadores.py</code> fits each axle and direction separately. Across 844 curves (211 cars), the median globally normalized error was 3.81%. With normalization at 0.07 m/s the median was 33.23%. The global figure alone hides a substantial low-speed discrepancy.</p>
-<aside>Spring and anti-roll bar conversion is approximate. Reducing rear braking by 15% was a tuning decision. Aerodynamics come from the donor. A full comparison of vehicle dynamics across engines remains open.</aside>
+<aside>Spring and anti-roll bar conversion is approximate. Reducing rear braking by 15% was a tuning decision. A full comparison of vehicle dynamics across engines remains open.</aside>
+<h3 id="aero">Aerodynamics</h3>
+<p>Earlier correlations found no drag coefficient in the record. The executable explains why: Enthusia uses the same Cd for every car. Each physics step calls <code>0x10B2E0</code>, which runs the slipstream, drag and downforce routines in turn.</p>
+<pre>Drag       0x10BB08   F = ½ (1.225 − 0.6 S) × 0.32 × (0.75 × V[0x08] × V[0x0C]) × v²
+Downforce  0x10BC38   L = ½ × 1.225 × 0.45 × v² × V[0x30] × g / 850.694
+           850.694 = ½ × 1.225 × 0.45 × (200 km/h)²   →  V[0x30] = kg of downforce at 200 km/h
+Split      0x10BD08   rear L × V[0x20], front the rest (same as static mass)
+Induced    0x10BCA0   horizontal component L / 18 against the motion
+Slipstream 0x10B788   S = (1 − d / 3.6v)² × clamp(v / 83.33 m/s) × clamp((cos θ − 0.99) / 0.01)</pre>
+<p>Width and height come from <code>V[0x08]</code> and <code>V[0x0C]</code>, so the frontal area is 75% of the bounding box (1.2–1.9 m²). The R5900 FPU's <code>MULA/MADDA/MADD</code> sequence forms |v|², which generic MIPS disassemblers show as unknown words. Slipstream takes the strongest rival within about 3.6 s, almost directly ahead (within roughly 8°), above 30 km/h; at 300 km/h it can remove almost half the air density. <code>V[0x30]</code> is also added to the mass when the springs and tire loads are initialized.</p>
+<pre>python enthusia/tools/aerodinamica.py "$ISO" 485 486</pre>
+<p>GT4 serves its own constants: air density 1.2 and a 4% share of the downforce coefficients added to drag. Each coefficient is ½ρA × byte / 100. With <code>--aero-enthusia</code>, <code>packs_enthusia.py</code> (and <code>importar.py --probar</code>) writes <code>[body] frontal_area_m2</code> = 0.75 × width × height, a <code>cd</code> corrected for density and induced drag (0.33–0.35), and stock <code>RACINGMODIFY</code> downforce bytes (<code>0x0F</code> front, <code>0x12</code> rear) that reproduce Enthusia's force per axle at every speed. The limits around them are widened from the donor's.</p>
+<pre>Car               Enthusia → GT4R bytes   GT4 reference
+R8 Team Goh '03   73 / 89                 R8 race car 63 / 88
+Dauer EB110 SS    13 / 20                 Ford GT 0 / 20
+Lancer Evo WRC    44 / 40                 WRC 13 / 18
+R34 Nür (412)     31 / 28                 R34 0 / 3</pre>
+<p>Racing cars land close to GT4's own scale. Street cars with wings receive considerably more downforce than GT4 gives them. On Test Course with the AI driver for 99 s (GT4R 0.2.2, GT4 PAL), the R8 Goh's top speed fell from 346.6 to 332.6 km/h. The R34 S-tune changed from 294.9 to 295.8 km/h.</p>
+<aside>The option is off by default, so exports keep the donor's aerodynamics unless you request it. Cornering grip has not yet been measured in a driving test. The EB110 and SLR moving parts may add lift on top of the static value.</aside>
 </section>
 <section id="gt4r"><h2>05 / Exporting to GT4R</h2>
 <p>The <a href="https://github.com/MrGarapablo/enthusia-research#reproduce-the-eb110-example">README example</a> limits the pack to entry 485. With no selection the exporter builds six packs containing 92 cars selected against the PAL roster. <code>--todos</code> expands this to 211. Start with one car and use a fresh destination every time.</p>

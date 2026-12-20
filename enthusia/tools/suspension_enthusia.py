@@ -40,7 +40,7 @@ def suspensiones_disco(gt4tool, iso):
 
     coches, equipos = tabla("GENERIC_CAR"), tabla("DEFAULT_PARTS")
     suspensiones, frenos, chasis, lsd = tabla("SUSPENSION"), tabla("BRAKE"), tabla("CHASSIS"), tabla("LSD")
-    transmisiones = tabla("DRIVETRAIN")
+    transmisiones, modificaciones = tabla("DRIVETRAIN"), tabla("RACINGMODIFY")
     resultado = {}
     for nombre, coche in coches.values():
         equipo = equipos.get(struct.unpack_from("<I", coche)[0])
@@ -51,6 +51,7 @@ def suspensiones_disco(gt4tool, iso):
             resultado[nombre] = {"su": suspensiones[refs[3]][1], "fr": frenos[refs[1]][1], "ch": chasis[refs[6]][1],
                                  "lsd": lsd[refs[24]][1] if refs.get(24) in lsd else None,
                                  "dt": transmisiones[refs[10]][1] if refs.get(10) in transmisiones else None,
+                                 "rm": modificaciones[refs[7]][1] if refs.get(7) in modificaciones else None,
                                  "kg": struct.unpack_from("<H", chasis[refs[6]][1], 6)[0]}
     return resultado
 

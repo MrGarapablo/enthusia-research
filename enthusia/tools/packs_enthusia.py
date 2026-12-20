@@ -229,7 +229,7 @@ def neumatico(v, off):
 
 
 def construir_pack(disco, nombre_pack, lista, dest: Path, gt4: Path, gt4tool: Path,
-                   *, donante_auto=False):
+                   *, donante_auto=False, aero_enthusia=False):
     if dest.exists():
         shutil.rmtree(dest)
     (dest / "cars").mkdir(parents=True)
@@ -282,7 +282,7 @@ def construir_pack(disco, nombre_pack, lista, dest: Path, gt4: Path, gt4tool: Pa
         # La ficha identifica también los coches de carreras sin «Race Car» en el nombre.
         cat_coche = categoria(nombre, maker, "racing" if sh.get("competicion") else None)
         glb_dia, glb_noche, car_extra, model_extra, ajustes = ajustes_gt4r(
-            eid, d, v, filas_su[donor], maker, cat_coche, glb_dia, glb_noche)
+            eid, d, v, filas_su[donor], maker, cat_coche, glb_dia, glb_noche, aero=aero_enthusia)
         mec_bloque += "\n" + ajustes
         (dest / "models" / f"{label}.glb").write_bytes(glb_dia)
         (dest / "models" / f"{label}_noche.glb").write_bytes(glb_noche)
@@ -395,6 +395,8 @@ def main():
     p.add_argument("--entradas", nargs="+", type=int, help="genera un pack con las entradas concretas (312..522)")
     p.add_argument("--todos", action="store_true", help="genera el catálogo completo de los 211 coches (312..522)")
     p.add_argument("--nombre-pack", default="enth_seleccion", help="nombre del pack con --entradas (o enth_todos con --todos)")
+    p.add_argument("--aero-enthusia", action="store_true",
+                   help="Cd, área frontal y carga de serie del SLUS de Enthusia (aerodinamica.py) en vez de las del donante")
     p.add_argument("--donante-auto", action="store_true", help="usa el selector automático de donante en todos los coches")
     a = p.parse_args()
 
@@ -406,12 +408,12 @@ def main():
         lista = entradas_a_lista(a.iso, disco, entradas)
         print(f"\n=== Generando {nombre_pack} ({len(lista)} coches) ===", flush=True)
         construir_pack(disco, nombre_pack, lista, a.destino / nombre_pack, a.gt4, a.gt4tool,
-                       donante_auto=a.donante_auto)
+                       donante_auto=a.donante_auto, aero_enthusia=a.aero_enthusia)
         return
     for nombre_pack in a.packs:
         print(f"\n=== Generando {nombre_pack} ({len(PACKS[nombre_pack])} coches) ===", flush=True)
         construir_pack(disco, nombre_pack, PACKS[nombre_pack], a.destino / nombre_pack, a.gt4, a.gt4tool,
-                       donante_auto=a.donante_auto)
+                       donante_auto=a.donante_auto, aero_enthusia=a.aero_enthusia)
 
 
 if __name__ == "__main__":

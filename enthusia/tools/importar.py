@@ -1306,7 +1306,7 @@ SPEED_PART_CTRL = {
 ENGINE_FITS = {"na": "m3_04", "turbo": "supra_rz_97", "supercharger": "mini_cooper_s_02"}
 
 
-def ajustes_gt4r(eid, d, v, fila_donante, maker, cat_coche, glb_dia, glb_noche):
+def ajustes_gt4r(eid, d, v, fila_donante, maker, cat_coche, glb_dia, glb_noche, aero=False):
     """Aplica la misma mecánica y carrocería en el banco individual y en los packs de GT4R 0.2.2."""
     # Muelles, amortiguadores y barras de Enthusia y freno trasero -15 % sobre el donante.
     kg, trasero = struct.unpack_from("<f", v, 0)[0], struct.unpack_from("<f", v, 0x20)[0]
@@ -1337,13 +1337,19 @@ def ajustes_gt4r(eid, d, v, fila_donante, maker, cat_coche, glb_dia, glb_noche):
     bloqueo = "allow_wing = yes\n" if permite_aleron else "allow_wing = no\n"
     asp = ASPIRACION[struct.unpack_from("<i", v, 0x88)[0]]
     engine_fits = f"engine_fits_donor = {ENGINE_FITS[asp]}\n"
+    if aero:
+        # Aerodinámica del SLUS (aerodinamica.py): Cd, área y carga de serie por eje en lugar de las del donante.
+        from aerodinamica import gt4r as aero_gt4r
+        cd, area, rm = aero_gt4r(v, fila_donante.get("rm"))
+        mec_bloque += f"\n[body]\ncd = {cd}\nfrontal_area_m2 = {area}\n[raw.RACINGMODIFY]\n"
+        mec_bloque += "\n".join(f"0x{o:02X} = {b}" for o, b in sorted(rm.items()))
     if eid in SPEED_PART_CTRL:
         t, c0, c1, dt = SPEED_PART_CTRL[eid]
         mec_bloque += f"\n[raw.RACINGMODIFY]\n0x18 = {t}\n0x19 = {c0}\n0x1A = {c1}\n0x1B = {dt}"
     return glb_dia, glb_noche, engine_fits + bloqueo, model_extra, mec_bloque
 
 
-def probar(disco, entrada, glb, motor, gt4, gles=False, solo_luces=False, color=None):
+def probar(disco, entrada, glb, motor, gt4, gles=False, solo_luces=False, color=None, aero=False):
     """Escala, ejes, mecánica carvdp, luces nocturnas y sonido reales."""
     d = disco.read(entrada)
     perfil = glb.parent/glb.stem
@@ -1373,7 +1379,7 @@ def probar(disco, entrada, glb, motor, gt4, gles=False, solo_luces=False, color=
     fila = suspensiones_disco(herramienta, gt4)[donante]
     categoria = "racing" if info["competicion"] else "normal"
     dia, nocturno, car_extra, model_extra, ajustes = ajustes_gt4r(
-        entrada, d, v, fila, "", categoria, glb.read_bytes(), noche.read_bytes())
+        entrada, d, v, fila, "", categoria, glb.read_bytes(), noche.read_bytes(), aero=aero)
     (mod/"modelo.glb").write_bytes(dia)
     (mod/"noche.glb").write_bytes(nocturno)
     # La cabina del monovolumen atraviesa el techo en las carrocerías bajas.
@@ -1489,6 +1495,8 @@ if __name__ == "__main__":
     p.add_argument("--color", type=int, help="Índice CA06 desde 0; con --probar fija ese acabado y sus reflejos")
     p.add_argument("--gles", action="store_true")
     p.add_argument("--solo-luces", action="store_true", help="Con --probar: faros, posición y freno de día y de noche")
+    p.add_argument("--aero-enthusia", action="store_true",
+                   help="Con --probar: Cd, área frontal y carga de serie del SLUS (aerodinamica.py) en vez de las del donante")
     p.add_argument("--probar", nargs=2, type=Path, metavar=("GT4R", "DISCO_GT4"))
     a = p.parse_args()
     if a.solo_luces and not a.probar:
@@ -1503,7 +1511,7 @@ if __name__ == "__main__":
                 fila = generar(disco, i, a.salida, a.color if a.color is not None else 0)
                 if a.probar:
                     probar(disco, i, a.salida/fila["archivo"], *(x.resolve() for x in a.probar),
-                           gles=a.gles, solo_luces=a.solo_luces, color=a.color)
+                           gles=a.gles, solo_luces=a.solo_luces, color=a.color, aero=a.aero_enthusia)
             except Exception as exc:
                 fila = dict(entrada=i, error=f"{type(exc).__name__}: {exc}")
                 errores += 1

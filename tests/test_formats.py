@@ -8,12 +8,38 @@ from pathlib import Path
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "enthusia/tools"))
+from aerodinamica import aero, carga, gt4r, resistencia
 from amortiguadores import escala_enthusia, fuerza
 from enthusia_bin import reloc_sections
 from mallas import tiras
 
 
 class FormatTests(unittest.TestCase):
+    def test_aero_reference_speed(self):
+        v = bytearray(0x1E8)
+        struct.pack_into("<ff", v, 0x08, 1.8, 1.2)
+        struct.pack_into("<f", v, 0x20, 0.5)
+        struct.pack_into("<f", v, 0x30, 100.0)
+        a = aero(bytes(v))
+        self.assertAlmostEqual(a["cda"], 0.32 * 0.75 * 1.8 * 1.2)
+        self.assertAlmostEqual(carga(a, 200), 100.0)
+        self.assertAlmostEqual(carga(a, 100), 25.0)
+        drag = 0.5 * 1.225 * a["cda"] * (200 / 3.6) ** 2 + 100 * 9.806649208068848 / 18
+        self.assertAlmostEqual(resistencia(a, 200), drag, places=6)
+        self.assertLess(resistencia(a, 200, rebufo=1.0), drag)
+
+    def test_aero_gt4r_downforce_matches(self):
+        v = bytearray(0x1E8)
+        struct.pack_into("<ff", v, 0x08, 1.9, 1.1)
+        struct.pack_into("<f", v, 0x20, 0.55)
+        struct.pack_into("<f", v, 0x30, 500.0)
+        cd, area, rm = gt4r(bytes(v), bytes([0] * 0x0D + [30, 60, 50, 40, 90, 70] + [0] * 0x10))
+        newtons = 0.5 * 1.2 * area * (rm[0x0F] + rm[0x12]) / 100 * (200 / 3.6) ** 2
+        self.assertAlmostEqual(newtons / 9.806649208068848, 500, delta=5)
+        self.assertLessEqual(rm[0x0D], rm[0x0F])
+        self.assertGreaterEqual(rm[0x0E], rm[0x0F])
+        self.assertTrue(0.32 < cd < 0.36)
+
     def test_nested_offsets_are_absolute(self):
         blob = b"prefix" + struct.pack("<5I", 0x1000FC87, 0, 1, 20, 2) + b"ab"
         self.assertEqual(reloc_sections(blob, 6), [(26, 2)])
