@@ -1,0 +1,8 @@
+*
+!*/
+!/.gitignore
+!/README.md
+!/requirements.txt
+!/docs/*.html
+!/enthusia/tools/*.py
+!/gt4r/comun/tools/*.py

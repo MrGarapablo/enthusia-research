@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="es">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Enthusia · Del disco de PS2 a GT4R</title>
+<style>
+body{margin:0;background:#10171e;color:#e0e8ee;font:17px/1.65 system-ui}main,header,nav{max-width:780px;margin:auto;padding:1rem 5%}header{padding-top:4rem}h1,h2{line-height:1.12;letter-spacing:-.04em}h1{font-size:clamp(2.4rem,7vw,4.4rem);margin:.3em 0}h2{font-size:2rem}section{border-top:1px solid #40505d;padding:1rem 0 2rem}a,small{color:#71e4cd}small{font:bold .9rem monospace;letter-spacing:.1em}nav{display:flex;flex-wrap:wrap;gap:1em}code,pre{color:#ffcb83;overflow-wrap:anywhere}pre{padding:1em;background:#1d2934;overflow:auto;font-size:.88em}aside{border-left:3px solid #71e4cd;padding-left:1em}a:hover{color:white}
+</style>
+<header><small>ENTHUSIA PROFESSIONAL RACING / PS2</small>
+<h1>Del disco a la pista</h1>
+<p>¿Cómo se convierte la entrada 485 en un Dauer EB110 SS de 1995? Seguimos sus datos desde el primer sector hasta el coche que reconoce GT4 Revisited.</p>
+<a href="https://github.com/MrGarapablo/enthusia-re#reproducir-el-ejemplo">Descargar las herramientas y preparar Python →</a></header>
+<nav><a href="#iso">01 ISO</a><a href="#mallas">02 Mallas</a><a href="#modelo">03 Modelo</a><a href="#fisica">04 Física</a><a href="#gt4r">05 GT4R</a><a href="#debate">Debate</a></nav>
+<main>
+<section id="iso"><h2>01 / Encontrar un coche sin nombre</h2>
+<p>En el disco norteamericano SLUS-20967, buscar un fichero llamado EB110 lleva a un callejón sin salida. El lector empieza por el descriptor ISO 9660 del sector 16. Sigue el directorio raíz hasta <code>ENTHUSIA</code> y abre dos ficheros: <code>D000.BIN</code> contiene el índice y <code>D001.BIN</code> almacena los datos.</p>
+<p>Los 16.320 bytes del índice se leen como 4.080 enteros sin signo de 32 bits en orden little-endian. Cada número cuenta sectores de 2.048 bytes desde el comienzo de D001. Dos números iguales delimitan un hueco. Para una entrada con sucesora:</p>
+<pre>inicio = inicio_D001 + tabla[i] * 2048
+longitud = (tabla[i+1] - tabla[i]) * 2048</pre>
+<p>Las entradas 312 a 522 contienen las 211 carrocerías de carrera. Con la variable <code>ISO</code> del README, inspecciona el contenedor CA06 sin extraer el disco entero:</p>
+<pre>python enthusia/tools/enthusia_bin.py "$ISO" map 485
+
+0: offset=0x40    tamaño=0xa28b0
+1: offset=0xa28f0 tamaño=0x510
+2: offset=0xa2e00 tamaño=0xd98
+3: offset=0xa3ba0 tamaño=0x360
+4: offset=0xa3f00 tamaño=0x1e8
+5: offset=0xa40f0 tamaño=0x172</pre>
+<aside>Estos desplazamientos son bytes relativos a la entrada. La sección de 488 bytes (0x1e8) es la ficha mecánica. Buscar su tamaño evita dar por hecho que todos los coches la guardan en 0xa3f00.</aside>
+</section>
+<section id="mallas"><h2>02 / De las tiras a los triángulos</h2>
+<p>La PS2 recibe paquetes de dibujo. En un mismo lote pueden aparecer varias tiras de triángulos. El primer lector estimaba sus cortes. La mejora fue seguir los comandos VIF hasta el final de cada lote y reiniciar la ventana de tres vértices en cada tira.</p>
+<p>Tras posiciones y normales opcionales, el comando <code>0x64</code> introduce pares UV de 32 bits. Después, <code>mallas.tiras</code> salta MSCNT, ITOP y relleno, y reconoce los bloques UNPACK V4-16 por esta condición:</p>
+<pre>(cmd &amp; 0xff00ffff) == 0x6d00c000
+n = (cmd &gt;&gt; 16) &amp; 255
+tamaño = n × 8 bytes</pre>
+<p>Cada registro tiene cuatro palabras de 16 bits. Los 13 bits bajos de las tres primeras seleccionan posición, normal y UV de forma independiente. Así, dos caras pueden compartir una posición y tener distintas coordenadas de textura en una costura.</p>
+<pre>registro       A      B      C      D
+bit 0x8000     1      1      0      0
+cara           —      —     ABC    BCD</pre>
+<p>El bit alto impide emitir una cara, pero el registro sigue en la ventana. Se descartan caras con posiciones repetidas. Para orientar cada cara se compara el producto vectorial de sus aristas con la suma de las normales. Si apuntan en sentidos opuestos se intercambian los dos primeros vértices. Sin normales se utiliza el bit <code>0x4000</code>.</p>
+<pre>python enthusia/tools/mallas.py "$ISO" 485 --texturas --salida salida/modelo</pre>
+<aside>Prueba en el EB110, LOD 0: 199 tiras y 5.356 triángulos. Si aparecen caras largas entre piezas separadas, revisa los límites de las tiras antes de modificar las posiciones.</aside>
+</section>
+<section id="modelo"><h2>03 / Montar el modelo 3D</h2>
+<p><code>nodos.nivel</code> reserva 16 índices por nivel de detalle. Para el nivel 0 busca los nodos 0–15. El puntero de cada nodo está en <code>128 + 256 × índice</code>; si es distinto de cero, se le suman 96 bytes. El primer nodo del nivel siguiente delimita el anterior. Compara <code>--lod 0</code> y <code>--lod 1</code> en carpetas distintas.</p>
+<p>Para situar las ruedas, la ficha aporta batalla y vías en <code>+0x10</code>, y ancho, perfil y pulgadas a partir de <code>+0x3c</code>. El centro queda a media vía a cada lado. La altura es el radio: ancho en metros por perfil fraccionario más pulgadas por 0,0127. Una llanta de 16 pulgadas aporta 0,2032 m antes de añadir el flanco.</p>
+<p>El lector GS02 reconstruye la memoria de vídeo para decodificar texturas. En OBJ se escribe <code>vt u 1-v</code>. Cada paquete puede tener varias pasadas: el OBJ anota los enlaces en <code># pasadas</code> y usa el primer material. En Blender, revisa las costuras y las caras por detrás. Para comprobar reflejos y ópticas hace falta observar también el resultado en el motor.</p>
+<p>El importador separa la carrocería del aro. Usa la rueda delantera del selector en ambos ejes: una diferencia de diseño entre ejes puede perderse. En <code>informe.jsonl</code>, <code>mapa: false</code> indica un acabado provisional y <code>llanta: null</code> que falta candidato.</p>
+</section>
+<section id="fisica"><h2>04 / Qué hace la suspensión</h2>
+<p>Comparar fichas permitió proponer que dos valores eran frecuencias. Para comprobarlo seguimos la copia de los 488 bytes de <code>carvdp</code> en el ejecutable SLUS_209.67 (versión 1.01). La rutina que pasa por <code>0x188750</code> copia el bloque; entre <code>0x113DF8</code> y <code>0x113F74</code> se calcula la rigidez. Son direcciones virtuales del procesador EE.</p>
+<pre>V = ficha, valores float32 little-endian
+p = V[0x20] detrás; 1 − V[0x20] delante
+m = (V[0x00] + 70) × p / 2       kg por rueda
+a = V[0x30] × p
+f = V[0x64] delante; V[0x7c] detrás
+k = (2πf)² × (m + a)             N/m</pre>
+<p>Si la frecuencia no es positiva se usan 1,4 Hz. El programa suma 70 kg; atribuirlos al piloto es una interpretación. El término <code>a</code> interviene en la rigidez y por sí solo no permite reconstruir la carga aerodinámica a una velocidad dada.</p>
+<p>Ejemplo sintético: con 1.130 kg, reparto al 50 %, <code>a = 0</code> y 1,5 Hz, cada rueda soporta 300 kg y la rigidez ronda 26.648 N/m. Duplicar la frecuencia cuadruplica la rigidez. Copiar directamente los hercios en un campo de rigidez daría una suspensión equivocada.</p>
+<h3>Compresión y extensión</h3>
+<p>En la ruta <code>0x1147C0…0x114B60</code> aparecen dos curvas. Para velocidad absoluta <code>u</code> en m/s, la respuesta de serie interpola desde el origen hasta (s,y) y continúa con la pendiente hacia (0,60; 0,60).</p>
+<pre>Extensión:  s = 0,080   y = 0,300   α = 0,10
+Compresión: s = 0,095   y = 0,150   α = 0,06
+
+φ = u × y/s                         si u &lt; s
+φ = y + (u−s) × (0,60−y)/(0,60−s)   en otro caso</pre>
+<p>En extensión por debajo de 0,07 m/s se añade un factor cuadrático <code>(u/0,07)²</code>. La fuerza aproximada es <code>signo(v) × √(2km) × α × g × φ</code> multiplicada por ese factor cuando corresponda. Sigue sin identificarse por completo una velocidad auxiliar del filtrado.</p>
+<aside>GT4R usa otra curva. <code>amortiguadores.py</code> ajusta la respuesta por eje y sentido. El ajuste de muelles y barras es aproximado, el −15 % de freno trasero es una decisión de conversión y la aerodinámica procede del donante. Falta comparar la dinámica completa de ambos motores.</aside>
+<pre>python enthusia/tools/comprobar_amortiguadores.py "$ISO" "/ruta/Gran Turismo 4.iso" "/ruta/gt4tool"</pre>
+</section>
+<section id="gt4r"><h2>05 / Exportar y comprobar en GT4R</h2>
+<p>El <a href="https://github.com/MrGarapablo/enthusia-re#reproducir-el-ejemplo">comando del README</a> limita el pack a la entrada 485. Sin selección, el programa prepara seis packs con 92 coches seleccionados frente al catálogo PAL. <code>--todos</code> amplía la selección a 211. Empieza por uno y usa una carpeta nueva en cada ejecución.</p>
+<p>El donante aporta registros que GT4R necesita. El selector automático pondera tracción, tipo de carrocería, dimensiones, peso, época, marchas y diferencial. La herramienta adapta la suspensión y el LSD, convierte bancos SDAT a ENGN y recupera el rótulo TIM2 de la entrada del coche más 797. Para el EB110 es la 1282.</p>
+<pre>enth_seleccion/
+  cars/enth_dauer_eb110.ini
+  images/enth_dauer_eb110_logo.png
+  files/sound/
+  makers/</pre>
+<p>En la prueba con GT4 PAL y <code>gt4tool modcar</code> 0.2.2, el donante fue <code>_3000gt_mr_95</code>. La ficha resultante marcó 1.620 kg, 498,1 PS a 7.500 rpm, corte a 8.600 rpm y seis marchas. Son valores leídos por GT4R. La potencia real del coche requiere un contraste independiente.</p>
+<p>Para conducir, copia solo <code>enth_seleccion</code> dentro de <code>mods/</code> de un perfil de pruebas separado mediante <code>GT4R_DATA_DIR</code>. Usa el motor de la misma versión. Comprueba las llantas y espejos de día, los faros de noche y los pilotos al frenar en ambos casos. En Test Course registra régimen, marcha y velocidad en el mismo punto de cada pasada. La validación del INI por sí sola no comprueba estos comportamientos.</p>
+</section>
+<section id="debate"><h2>Referencias y debate</h2>
+<p>Trabajos relacionados: <a href="https://github.com/Nenkai/EnthusiaVolumeFS">EnthusiaVolumeFS</a> para el volumen y la ficha, <a href="https://github.com/ravenDS/enthusia-importer">enthusia-importer</a> para los modelos y <a href="https://github.com/real-xp/Enthusia-Notes">Enthusia-Notes</a> para el ejecutable.</p>
+<p><a href="https://github.com/MrGarapablo/enthusia-re/discussions">Comentar una hipótesis</a> · <a href="https://github.com/MrGarapablo/enthusia-re/tree/main/enthusia/tools">Consultar el código</a></p>
+<p>Indica región, entrada y método de prueba. Comparte mediciones y comandos, sin adjuntar archivos del juego.</p></section>
+</main></html>
