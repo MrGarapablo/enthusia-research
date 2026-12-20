@@ -9,5 +9,6 @@
 !/.github/workflows/tests.yml
 !/requirements.txt
 !/docs/*.html
+!/docs/screenshots/*.webp
 !/enthusia/tools/*.py
 !/gt4r/comun/tools/*.py

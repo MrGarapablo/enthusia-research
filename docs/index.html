@@ -5,6 +5,13 @@
 <title>Enthusia Research · PS2 file formats, cars and tracks</title>
 <style>
 body{margin:0;background:#10171e;color:#e0e8ee;font:17px/1.65 system-ui}main,header,nav,footer{max-width:780px;margin:auto;padding:1rem 5%}header{padding-top:2rem}h1,h2{line-height:1.12;letter-spacing:-.04em}h1{font-size:clamp(2.4rem,7vw,4.4rem);margin:.3em 0}h2{font-size:2rem}section{border-top:1px solid #40505d;padding:1rem 0 2rem}a,small{color:#71e4cd}small{font:bold .9rem monospace;letter-spacing:.1em}nav{display:flex;flex-wrap:wrap;gap:1em}code,pre{color:#ffcb83;overflow-wrap:anywhere}pre{padding:1em;background:#1d2934;overflow:auto;font-size:.88em}aside{border-left:3px solid #71e4cd;padding-left:1em}a:hover{color:white}footer{background:#1d2934;font-size:.95rem}
+.pair,.specs{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.75rem;margin:0 0 2rem}
+.specs{grid-template-columns:repeat(3,minmax(0,1fr))}
+.pair img,.specs img{display:block;width:100%;height:auto;margin-top:.4rem;border-radius:4px}
+.pair a,.specs a{font-size:.92rem;text-decoration:none}
+.pair a:hover img,.specs a:hover img{outline:2px solid #71e4cd}
+figcaption{grid-column:1/-1;color:#c5d1dc;font-size:.95rem}
+@media(max-width:600px){.pair,.specs{grid-template-columns:1fr}}
 </style>
 <header>
 <aside><strong>AI disclosure:</strong> AI assistants performed nearly all the reverse engineering and helped write the code and this guide. The project owner supplied the discs, directed the work and tested results in-game. Independent verification is welcome.</aside>
@@ -16,7 +23,7 @@ body{margin:0;background:#10171e;color:#e0e8ee;font:17px/1.65 system-ui}main,hea
 <a href="https://github.com/MrGarapablo/enthusia-research/blob/main/TOOLS.md">Tool reference</a> ·
 <a href="#contribute">Submit a pull request</a>
 </header>
-<nav><a href="#iso">01 Disc</a><a href="#mallas">02 Meshes</a><a href="#modelo">03 Model</a><a href="#fisica">04 Physics</a><a href="#gt4r">05 GT4R</a><a href="#tracks">06 Tracks</a><a href="#credits">Credits</a></nav>
+<nav><a href="#gallery">Car gallery</a><a href="#marco">Track gallery</a><a href="#iso">01 Disc</a><a href="#mallas">02 Meshes</a><a href="#modelo">03 Model</a><a href="#fisica">04 Physics</a><a href="#gt4r">05 GT4R</a><a href="#tracks">06 Tracks</a><a href="#credits">Credits</a></nav>
 <main>
 <section id="iso"><h2>01 / Finding a car without a filename</h2>
 <p>Searching the US disc (SLUS-20967) for a file called EB110 leads nowhere. The reader starts with the ISO 9660 volume descriptor at sector 16, follows the root directory to <code>ENTHUSIA</code>, then opens two files: <code>D000.BIN</code> holds the index and <code>D001.BIN</code> holds the data.</p>
@@ -54,6 +61,34 @@ face           —      —     ABC    BCD</pre>
 <p>The vehicle record stores wheelbase and track widths at <code>+0x10</code>, followed later by tire width, aspect ratio and rim diameter from <code>+0x3c</code>. Each wheel sits half a track width from the centerline. Its height is the tire radius: width in meters times the fractional aspect ratio, plus rim diameter in inches times 0.0127. A 16-inch rim contributes 0.2032 m before the sidewall.</p>
 <p>The GS02 reader reconstructs video memory to decode textures. The OBJ writer emits <code>vt u 1-v</code>. A packet can have multiple draw passes: the OBJ records their links in <code># pasadas</code> comments and uses the first material. Check seams and backfaces in Blender, then inspect reflections and lights in the game engine.</p>
 <p>The importer separates the body and rim. It reuses the front rim from the selection model on both axles, so different rear designs may be lost. In <code>informe.jsonl</code>, <code>mapa: false</code> means a provisional finish and <code>llanta: null</code> means no candidate was found.</p>
+<div id="gallery"><h2>Car comparisons</h2>
+<p>Compare the original selection screen in PCSX2 with the GT4R dealership. The camera angles differ slightly. We cropped the side borders and kept the game interfaces. Select any image to enlarge it.</p>
+<p><a href="#specs">Dealer specifications</a> · <a href="#marco">Marco Strada by day</a></p>
+<h3>Dauer EB110 SS · front</h3>
+<figure class="pair"><a href="screenshots/eb110-front-ps2.webp">Enthusia · PCSX2<img width="1299" height="974" src="screenshots/eb110-front-ps2.webp" loading="lazy" alt="Dauer EB110 SS · front in Enthusia"></a>
+<a href="screenshots/eb110-front-gt4r.webp">GT4 Revisited<img width="1600" height="1199" src="screenshots/eb110-front-gt4r.webp" loading="lazy" alt="Dauer EB110 SS · front in GT4 Revisited"></a>
+<figcaption>Compare the headlight recesses and the side intake. The blue finish looks brighter under the dealership lights.</figcaption></figure>
+<h3>Dauer EB110 SS · rear</h3>
+<figure class="pair"><a href="screenshots/eb110-rear-ps2.webp">Enthusia · PCSX2<img width="1299" height="974" src="screenshots/eb110-rear-ps2.webp" loading="lazy" alt="Dauer EB110 SS · rear in Enthusia"></a>
+<a href="screenshots/eb110-rear-gt4r.webp">GT4 Revisited<img width="1600" height="1199" src="screenshots/eb110-rear-gt4r.webp" loading="lazy" alt="Dauer EB110 SS · rear in GT4 Revisited"></a>
+<figcaption>The low rear angle exposes the wheel design, rear grille and exhaust outlets.</figcaption></figure>
+<h3>De Tomaso Pantera GTS · front</h3>
+<figure class="pair"><a href="screenshots/pantera-front-ps2.webp">Enthusia · PCSX2<img width="1299" height="974" src="screenshots/pantera-front-ps2.webp" loading="lazy" alt="De Tomaso Pantera GTS · front in Enthusia"></a>
+<a href="screenshots/pantera-front-gt4r.webp">GT4 Revisited<img width="1600" height="1199" src="screenshots/pantera-front-gt4r.webp" loading="lazy" alt="De Tomaso Pantera GTS · front in GT4 Revisited"></a>
+<figcaption>The black hood panel and closed headlight covers are useful landmarks for comparing the bodywork.</figcaption></figure>
+<h3>De Tomaso Pantera GTS · rear</h3>
+<figure class="pair"><a href="screenshots/pantera-rear-ps2.webp">Enthusia · PCSX2<img width="1299" height="974" src="screenshots/pantera-rear-ps2.webp" loading="lazy" alt="De Tomaso Pantera GTS · rear in Enthusia"></a>
+<a href="screenshots/pantera-rear-gt4r.webp">GT4 Revisited<img width="1600" height="1199" src="screenshots/pantera-rear-gt4r.webp" loading="lazy" alt="De Tomaso Pantera GTS · rear in GT4 Revisited"></a>
+<figcaption>Follow the black side stripe from the rear wheel arch to the door lettering.</figcaption></figure>
+<h3>Fiat Abarth 1000 TCR · front</h3>
+<figure class="pair"><a href="screenshots/abarth-front-ps2.webp">Enthusia · PCSX2<img width="1299" height="974" src="screenshots/abarth-front-ps2.webp" loading="lazy" alt="Fiat Abarth 1000 TCR · front in Enthusia"></a>
+<a href="screenshots/abarth-front-gt4r.webp">GT4 Revisited<img width="1600" height="1199" src="screenshots/abarth-front-gt4r.webp" loading="lazy" alt="Fiat Abarth 1000 TCR · front in GT4 Revisited"></a>
+<figcaption>Look at the flared wheel arches and the projecting front radiator housing.</figcaption></figure>
+<h3>Fiat Abarth 1000 TCR · rear</h3>
+<figure class="pair"><a href="screenshots/abarth-rear-ps2.webp">Enthusia · PCSX2<img width="1299" height="974" src="screenshots/abarth-rear-ps2.webp" loading="lazy" alt="Fiat Abarth 1000 TCR · rear in Enthusia"></a>
+<a href="screenshots/abarth-rear-gt4r.webp">GT4 Revisited<img width="1600" height="1199" src="screenshots/abarth-rear-gt4r.webp" loading="lazy" alt="Fiat Abarth 1000 TCR · rear in GT4 Revisited"></a>
+<figcaption>The raised engine cover reveals the rear-mounted engine and exhaust assembly.</figcaption></figure>
+</div>
 </section>
 <section id="fisica"><h2>04 / Reading the suspension model</h2>
 <p>Comparing car records suggested that two fields were frequencies. We traced the 488-byte <code>carvdp</code> copy in SLUS_209.67 version 1.01 to check. The copy path passes through <code>0x188750</code>; stiffness is calculated between <code>0x113DF8</code> and <code>0x113F74</code>. These are Emotion Engine virtual addresses.</p>
@@ -87,6 +122,12 @@ Compression: s = 0.095   y = 0.150   α = 0.06
   makers/</pre>
 <p>On GT4 PAL with <code>gt4tool modcar</code> 0.2.2, the donor was <code>_3000gt_mr_95</code>. The resulting record showed 1,620 kg, 498.1 PS at 7,500 rpm, an 8,600 rpm limiter and six gears. These are GT4R readings. Real-world power would need independent verification.</p>
 <p>To drive the car, copy only <code>enth_seleccion</code> into <code>mods/</code> under a separate test profile selected with <code>GT4R_DATA_DIR</code>. Use the matching engine version. Check rims and mirrors in daylight, headlights at night and brake lights in both conditions. On Test Course, log rpm, gear and speed at the same point on each run. INI validation cannot verify these behaviors.</p>
+<div id="specs"><h3>GT4R dealer specifications</h3>
+<p>These are the values displayed by the imported cars in GT4R. Compare them with the original selector above: the EB110 shows 498 CV here and 552 hp in Enthusia. The two screens use different power units and report different engine speeds. The figures alone cannot establish how the cars perform on track.</p>
+<div class="specs"><a href="screenshots/eb110-specs.webp">EB110 SS<img width="1600" height="1199" src="screenshots/eb110-specs.webp" loading="lazy" alt="EB110 SS engine, dimensions, weight and drivetrain in GT4R"></a>
+<a href="screenshots/pantera-specs.webp">Pantera GTS<img width="1600" height="1199" src="screenshots/pantera-specs.webp" loading="lazy" alt="Pantera GTS engine, dimensions, weight and drivetrain in GT4R"></a>
+<a href="screenshots/abarth-specs.webp">Abarth 1000 TCR<img width="1600" height="1199" src="screenshots/abarth-specs.webp" loading="lazy" alt="Abarth 1000 TCR engine, dimensions, weight and drivetrain in GT4R"></a>
+</div></div>
 </section>
 <section id="tracks"><h2>06 / Why did the walls disappear?</h2>
 <p>On Route de la Seine, a wall could have the right triangles, UVs and colors and still disappear in GT4R. The clue was in the PS2 draw commands. We compared scenery across 22 entries (113–133 and 182), including 7,446 GS02 textures, against PCSX2 graphics captures and the US executable.</p>
@@ -100,6 +141,21 @@ Compression: s = 0.095   y = 0.150   α = 0.06
 <p>The layer field at record offset +16 is a four-bit mask. Bit 0 selects the single-player view across both scenery lists and the skybox. Discarding the entire second list previously lost 20,697 triangles on entry 125. For scene strips, winding alternates locally and resets on <code>0x8000</code>. This differs from the CA06 car path above. Two-pass reflections can arrive in either order.</p>
 <p>Section 7 contains 128 bytes of tone curves for luminance, red, green and blue. The reader applies them to the indexed palette, preserving entries whose alpha low bit is set. This replaces a fixed vertex gamma adjustment. Exact sunlight direction from section 2, some billboard effects and wet-road highlights remain under investigation.</p>
 <aside><a href="https://github.com/MrGarapablo/enthusia-research/blob/main/TOOLS.md#tracks">Reproduce the track exports</a>. A successful export verifies file generation. Check visibility, shadows, AI routes and finish behavior separately in the target engine.</aside>
+<div id="marco"><h2>Marco Strada by day</h2>
+<p>Enthusia replay frames alongside staged GT4R shots of the same locations. We positioned the Abarth on a separate test grid, approximated the replay angles and hid the HUD and opponents in GT4R. These images compare scenery, not lap times.</p>
+<h3>Glass-roofed gallery</h3>
+<figure class="pair"><a href="screenshots/marco-gallery-ps2.webp">Enthusia · PCSX2<img width="1600" height="1200" src="screenshots/marco-gallery-ps2.webp" loading="lazy" alt="Glass-roofed gallery in Enthusia"></a>
+<a href="screenshots/marco-gallery-gt4r.webp">GT4 Revisited<img width="960" height="720" src="screenshots/marco-gallery-gt4r.webp" loading="lazy" alt="Glass-roofed gallery in GT4 Revisited"></a>
+<figcaption>Compare the roof beams, arches and railings. The light on the right-hand façade is stronger in GT4R.</figcaption></figure>
+<h3>Wooden bridge</h3>
+<figure class="pair"><a href="screenshots/marco-bridge-ps2.webp">Enthusia · PCSX2<img width="1600" height="1200" src="screenshots/marco-bridge-ps2.webp" loading="lazy" alt="Wooden bridge in Enthusia"></a>
+<a href="screenshots/marco-bridge-gt4r.webp">GT4 Revisited<img width="960" height="720" src="screenshots/marco-bridge-gt4r.webp" loading="lazy" alt="Wooden bridge in GT4 Revisited"></a>
+<figcaption>The wooden planks, metal joints and overhead banner help align the two views. The camera sits closer to the center of the road in GT4R.</figcaption></figure>
+<h3>Canal straight</h3>
+<figure class="pair"><a href="screenshots/marco-canal-ps2.webp">Enthusia · PCSX2<img width="1600" height="1200" src="screenshots/marco-canal-ps2.webp" loading="lazy" alt="Canal straight in Enthusia"></a>
+<a href="screenshots/marco-canal-gt4r.webp">GT4 Revisited<img width="960" height="720" src="screenshots/marco-canal-gt4r.webp" loading="lazy" alt="Canal straight in GT4 Revisited"></a>
+<figcaption>The cables and distant buildings line up closely. The yellow road markings and the treatment of the water still differ.</figcaption></figure>
+</div>
 </section>
 <section id="contribute"><h2 id="debate">Contribute</h2>
 <p><a href="https://github.com/MrGarapablo/enthusia-research/blob/main/CONTRIBUTING.md">Pull requests are welcome</a>, including corrections, new findings and tests. The synthetic tests run without game files. Include your disc region, entry number and method when reporting an observation. Keep extracted assets out of submissions.</p>
