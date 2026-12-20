@@ -1,42 +1,54 @@
-# Enthusia Professional Racing · Ingeniería inversa
+# Enthusia Professional Racing · Reverse Engineering
 
-[Guía técnica](https://mrgarapablo.github.io/enthusia-re/) · [Comentar un hallazgo](https://github.com/MrGarapablo/enthusia-re/discussions) · [Informar de un error](https://github.com/MrGarapablo/enthusia-re/issues)
+> **AI disclosure:** AI assistants carried out nearly all of the reverse engineering and helped write the tools and documentation. The project owner provided the discs, directed the work and tested results in-game. Treat interpretations as provisional until independently reproduced.
 
-Cómo pasar de una entrada del disco de PS2 a un coche en [GT4 Revisited](https://github.com/matt-pulsipher/GT4-revisited). La guía sigue el Dauer EB110 SS desde el índice de sectores hasta la ficha que devuelve `gt4tool`. Incluye los formatos, las decisiones de conversión y las comprobaciones que quedan pendientes.
+[Technical guide](https://mrgarapablo.github.io/enthusia-re/) · [Tool reference](TOOLS.md) · [Contribute a pull request](CONTRIBUTING.md) · [Issues](https://github.com/MrGarapablo/enthusia-re/issues) · [Discussions](https://github.com/MrGarapablo/enthusia-re/discussions)
 
-## Reproducir el ejemplo
+Follow the 1995 Dauer EB110 SS from entry 485 on a PS2 disc to a car that GT4 Revisited can load. The guide covers the disc index, CA06 meshes, textures, suspension physics and GT4R conversion. This release focuses on the 211 race car models in the US retail version.
 
-Python 3.10+ y una copia propia de Enthusia NTSC-U (SLUS-20967). Para el último paso hacen falta también GT4 PAL y [GT4R 0.2.2](https://github.com/matt-pulsipher/GT4-revisited/releases/tag/v0.2.2) con su `gt4tool`. Desde la raíz en Linux, sustituye las rutas por las tuyas:
+## Setup
+
+Use Python 3.10+ and your own copy of Enthusia NTSC-U (SLUS-20967). Only the GT4R steps require GT4 PAL and matching `gt4r` and `gt4tool` binaries from [GT4R 0.2.2](https://github.com/matt-pulsipher/GT4-revisited/releases/tag/v0.2.2). Run these Linux examples from the repository root.
 
 ```sh
 python3 -m venv .venv
 . .venv/bin/activate
 python -m pip install -r requirements.txt
-ISO="/ruta/Enthusia PR.iso"
-python enthusia/tools/enthusia_bin.py "$ISO" map 485
-python enthusia/tools/mallas.py "$ISO" 485 --texturas --salida salida/modelo
+ISO="/path/to/Enthusia PR.iso"
 ```
 
-Abre `salida/modelo/0485.obj` en Blender con los materiales y texturas en su ubicación original. Para generar el mod usa un destino nuevo: el exportador sustituye los packs del mismo nombre. Puede consultar servicios externos para imágenes de fabricantes.
+## Reproduce the EB110 example
 
 ```sh
-python enthusia/tools/packs_enthusia.py "$ISO" "/ruta/Gran Turismo 4.iso" "/ruta/gt4tool" salida/prueba --entradas 485
-python enthusia/tools/revision_lote.py salida/prueba salida/inventario
+python enthusia/tools/enthusia_bin.py "$ISO" map 485
+python enthusia/tools/mallas.py "$ISO" 485 --texturas --salida output/model
 ```
 
-## Herramientas
+Import `output/model/0485.obj` into Blender. Keep the material and texture files alongside it. At LOD 0 the exporter reported **199 strips and 5,356 triangles**.
 
-En [`enthusia/tools`](enthusia/tools) están los lectores y conversores; [`gt4r/comun/tools`](gt4r/comun/tools) contiene las dependencias comunes. Consulta `--help` en los programas con opciones.
+For GT4R, use a fresh destination. The exporter replaces same-name packs and may fetch manufacturer artwork from external services.
 
-| Tarea | Punto de entrada |
-|---|---|
-| Índice y secciones | `enthusia_bin.py` con `ls`, `map` o `extract` |
-| OBJ y texturas | `mallas.py`, `nodos.py`, `materiales.py`, `gs02_texturas.py` |
-| Carrocerías, llantas y luces | `importar.py`, `superficies.py`, `contrastar_espejos.py` |
-| Donantes y física | `donante_enthusia.py`, `suspension_enthusia.py`, `amortiguadores.py`, `comprobar_amortiguadores.py` |
-| Audio | `sonido.py`; `comparar_escapes.py` requiere FFmpeg |
-| Exportación y revisión | `packs_enthusia.py`, `revision_lote.py` |
+```sh
+GT4="/path/to/Gran Turismo 4.iso"
+TOOL="/path/to/gt4tool"
+python enthusia/tools/packs_enthusia.py "$ISO" "$GT4" "$TOOL" output/export --entradas 485
+python enthusia/tools/revision_lote.py output/export output/review
+```
 
-Esta edición se centra en los coches de la versión comercial. Los bancos experimentales pueden requerir una compilación específica de GT4R. Código procedente de los toolkits de GT3R y GT4R de MrGarapablo, desarrollado con asistencia de IA. Referencias y límites en la [guía](docs/index.html).
+## Contributing
 
-Para compartir resultados indica edición del disco, entrada, comando, versión de GT4R y resultado esperado y observado. Omite rutas personales. No adjuntes discos, ejecutables, modelos, texturas, sonidos ni packs extraídos. Proyecto independiente sin afiliación con Konami, Sony o Polyphony Digital.
+**Pull requests are welcome.** [Fork this repository](https://github.com/MrGarapablo/enthusia-re/fork) and follow the [contribution guide](CONTRIBUTING.md). The automated tests use synthetic inputs, so you can run them without either game:
+
+```sh
+python -m unittest discover -s tests -v
+```
+
+Please report bugs in [Issues](https://github.com/MrGarapablo/enthusia-re/issues) and share research in [Discussions](https://github.com/MrGarapablo/enthusia-re/discussions). Keep game files, extracted assets and personal paths out of submissions.
+
+## Acknowledgements
+
+Thanks to **Nenkai** for [EnthusiaVolumeFS](https://github.com/Nenkai/EnthusiaVolumeFS) (volume structure and `cardb/carvdp`), **real-xp** for [Enthusia-Notes](https://github.com/real-xp/Enthusia-Notes) (executable analysis), **ravenDS** for [enthusia-importer](https://github.com/ravenDS/enthusia-importer) (model research), and **matt-pulsipher and contributors** for [GT4 Revisited and gt4tool](https://github.com/matt-pulsipher/GT4-revisited). The first three are research references; they are not required to run the examples.
+
+The scripts come from MrGarapablo’s GT3R and GT4R toolkits. Thanks to the NumPy, Pillow, SciPy, trimesh and FFmpeg projects. Optional artwork sources include Wikimedia Commons and the [Car Logos Dataset](https://github.com/filippofilip95/car-logos-dataset).
+
+Independent project, unaffiliated with Konami, Sony or Polyphony Digital.
