@@ -229,7 +229,7 @@ def neumatico(v, off):
 
 
 def construir_pack(disco, nombre_pack, lista, dest: Path, gt4: Path, gt4tool: Path,
-                   *, donante_auto=False, aero_enthusia=False):
+                   *, donante_auto=False, aero_enthusia=True):
     if dest.exists():
         shutil.rmtree(dest)
     (dest / "cars").mkdir(parents=True)
@@ -395,8 +395,8 @@ def main():
     p.add_argument("--entradas", nargs="+", type=int, help="genera un pack con las entradas concretas (312..522)")
     p.add_argument("--todos", action="store_true", help="genera el catálogo completo de los 211 coches (312..522)")
     p.add_argument("--nombre-pack", default="enth_seleccion", help="nombre del pack con --entradas (o enth_todos con --todos)")
-    p.add_argument("--aero-enthusia", action="store_true",
-                   help="Cd, área frontal y carga de serie del SLUS de Enthusia (aerodinamica.py) en vez de las del donante")
+    p.add_argument("--aero-donante", action="store_true",
+                   help="conserva la aerodinámica del donante en vez de la del SLUS de Enthusia (aerodinamica.py)")
     p.add_argument("--donante-auto", action="store_true", help="usa el selector automático de donante en todos los coches")
     a = p.parse_args()
 
@@ -408,12 +408,12 @@ def main():
         lista = entradas_a_lista(a.iso, disco, entradas)
         print(f"\n=== Generando {nombre_pack} ({len(lista)} coches) ===", flush=True)
         construir_pack(disco, nombre_pack, lista, a.destino / nombre_pack, a.gt4, a.gt4tool,
-                       donante_auto=a.donante_auto, aero_enthusia=a.aero_enthusia)
+                       donante_auto=a.donante_auto, aero_enthusia=not a.aero_donante)
         return
     for nombre_pack in a.packs:
         print(f"\n=== Generando {nombre_pack} ({len(PACKS[nombre_pack])} coches) ===", flush=True)
         construir_pack(disco, nombre_pack, PACKS[nombre_pack], a.destino / nombre_pack, a.gt4, a.gt4tool,
-                       donante_auto=a.donante_auto, aero_enthusia=a.aero_enthusia)
+                       donante_auto=a.donante_auto, aero_enthusia=not a.aero_donante)
 
 
 if __name__ == "__main__":

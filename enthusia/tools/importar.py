@@ -1306,7 +1306,7 @@ SPEED_PART_CTRL = {
 ENGINE_FITS = {"na": "m3_04", "turbo": "supra_rz_97", "supercharger": "mini_cooper_s_02"}
 
 
-def ajustes_gt4r(eid, d, v, fila_donante, maker, cat_coche, glb_dia, glb_noche, aero=False):
+def ajustes_gt4r(eid, d, v, fila_donante, maker, cat_coche, glb_dia, glb_noche, aero=True):
     """Aplica la misma mecánica y carrocería en el banco individual y en los packs de GT4R 0.2.2."""
     # Muelles, amortiguadores y barras de Enthusia y freno trasero -15 % sobre el donante.
     kg, trasero = struct.unpack_from("<f", v, 0)[0], struct.unpack_from("<f", v, 0x20)[0]
@@ -1349,7 +1349,7 @@ def ajustes_gt4r(eid, d, v, fila_donante, maker, cat_coche, glb_dia, glb_noche, 
     return glb_dia, glb_noche, engine_fits + bloqueo, model_extra, mec_bloque
 
 
-def probar(disco, entrada, glb, motor, gt4, gles=False, solo_luces=False, color=None, aero=False):
+def probar(disco, entrada, glb, motor, gt4, gles=False, solo_luces=False, color=None, aero=True):
     """Escala, ejes, mecánica carvdp, luces nocturnas y sonido reales."""
     d = disco.read(entrada)
     perfil = glb.parent/glb.stem
@@ -1495,8 +1495,8 @@ if __name__ == "__main__":
     p.add_argument("--color", type=int, help="Índice CA06 desde 0; con --probar fija ese acabado y sus reflejos")
     p.add_argument("--gles", action="store_true")
     p.add_argument("--solo-luces", action="store_true", help="Con --probar: faros, posición y freno de día y de noche")
-    p.add_argument("--aero-enthusia", action="store_true",
-                   help="Con --probar: Cd, área frontal y carga de serie del SLUS (aerodinamica.py) en vez de las del donante")
+    p.add_argument("--aero-donante", action="store_true",
+                   help="Con --probar: conserva la aerodinámica del donante en vez de la del SLUS (aerodinamica.py)")
     p.add_argument("--probar", nargs=2, type=Path, metavar=("GT4R", "DISCO_GT4"))
     a = p.parse_args()
     if a.solo_luces and not a.probar:
@@ -1511,7 +1511,7 @@ if __name__ == "__main__":
                 fila = generar(disco, i, a.salida, a.color if a.color is not None else 0)
                 if a.probar:
                     probar(disco, i, a.salida/fila["archivo"], *(x.resolve() for x in a.probar),
-                           gles=a.gles, solo_luces=a.solo_luces, color=a.color, aero=a.aero_enthusia)
+                           gles=a.gles, solo_luces=a.solo_luces, color=a.color, aero=not a.aero_donante)
             except Exception as exc:
                 fila = dict(entrada=i, error=f"{type(exc).__name__}: {exc}")
                 errores += 1

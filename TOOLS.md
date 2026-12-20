@@ -22,8 +22,7 @@ python enthusia/tools/sonido.py "$ISO" 485 output/audio
 # These commands also need GT4 and TOOL from the README.
 python enthusia/tools/comprobar_amortiguadores.py "$ISO" "$GT4" "$TOOL"
 python enthusia/tools/packs_enthusia.py "$ISO" "$GT4" "$TOOL" output/pack --entradas 485
-# Optional: Enthusia's own drag and downforce instead of the donor's.
-python enthusia/tools/packs_enthusia.py "$ISO" "$GT4" "$TOOL" output/pack_aero --entradas 485 --aero-enthusia
+# Enthusia's drag and downforce are applied by default; --aero-donante keeps the donor's.
 python enthusia/tools/revision_lote.py output/pack output/report
 ```
 
@@ -74,7 +73,7 @@ Names below omit `.py`. Some files are helper modules, others are experimental t
 | `censo_materiales`, `superficies`, `contrastar_espejos` | Inventory draw passes, classify body surfaces and compare mirror geometry. |
 | `importar`, `logos_modelo_enthusia` | Generate car assets and extract dealer model badges. |
 | `donante_enthusia`, `suspension_enthusia` | Rank GT4 donors and convert suspension settings. |
-| `aerodinamica` | Report each car's drag area, downforce at 200 km/h and an aero-only top-speed bound, and convert them for GT4R (`--aero-enthusia`). |
+| `aerodinamica` | Report each car's drag area, downforce at 200 km/h and an aero-only top-speed bound, and convert them for GT4R (applied by default by the exporters). |
 | `amortiguadores`, `comprobar_amortiguadores` | Fit damper curves and measure errors across 211 records. |
 | `sonido`, `comparar_escapes` | Convert SDAT to ENGN and compare Pantera exhaust banks. Video comparison requires FFmpeg. |
 | `packs_enthusia`, `pack_eu12`, `revision_lote` | Build general or European packs and inspect their contents. |

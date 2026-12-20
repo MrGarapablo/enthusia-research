@@ -37,7 +37,7 @@ python enthusia/tools/packs_enthusia.py "$ISO" "$GT4" "$TOOL" output/export --en
 python enthusia/tools/revision_lote.py output/export output/review
 ```
 
-Add `--aero-enthusia` to use Enthusia's own drag and downforce, decoded from the executable, instead of the donor's. See [Aerodynamics](https://mrgarapablo.github.io/enthusia-research/#aero).
+The exporter applies Enthusia's own drag and downforce, decoded from the executable; add `--aero-donante` to keep the donor's instead. See [Aerodynamics](https://mrgarapablo.github.io/enthusia-research/#aero).
 
 ## Explore tracks
 
