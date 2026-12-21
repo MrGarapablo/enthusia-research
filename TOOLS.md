@@ -50,7 +50,7 @@ python enthusia/tools/autumn_hill.py "$ISO" "$BASE" "$GT4R_DATA_DIR/mods/enth_se
 python enthusia/tools/marco_strada.py "$ISO" "$BASE" "$GT4R_DATA_DIR/mods/marco"
 ```
 
-`--indice-elf` selects the sector timing table in the US executable. It differs from the disc entry. The second exporter builds Marco Strada at night (120). Use matching GT4R tools with upstream change #687 for loading mod AI lines from the virtual filesystem. Point-to-point finishes on Dragon Range require additional engine support. The temporary profile may be removed by the operating system.
+`--indice-elf` selects the sector timing table in the US executable. It differs from the disc entry: the index is the entry minus 112 (Mystic Caveway is entry 130 with `--indice-elf 18`; its reverse, 180, uses 68). `--superficie auto|asfalto|tierra|nieve` sets the road surface; `auto` classifies each RNW4 cell from the scene textures and writes `surface = dirt` or `snow` to the course file when loose surface covers at least 40% of the road. See [track rendering notes](RESEARCH.md#track-rendering-notes) for fog, sun, material animation and AI line details. The second exporter builds Marco Strada at night (120). Use matching GT4R tools with upstream change #687 for loading mod AI lines from the virtual filesystem. Point-to-point finishes on Dragon Range require additional engine support. The temporary profile may be removed by the operating system.
 
 | Module | Purpose |
 |---|---|

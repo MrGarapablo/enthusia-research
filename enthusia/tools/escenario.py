@@ -7,7 +7,7 @@ import struct
 from trazados import Enthusia, reloc_sections
 
 
-def paquetes(datos, normales=False):
+def paquetes(datos, normales=False, *, color_animado=False):
     """Paquetes VIF de BG06: (offset XYZ, [(flag, xyz, uv, rgba)]).
 
     Con `normales=True` devuelve además la lista de normales (V4-16 en 1/4096, la cuarta
@@ -27,7 +27,9 @@ def paquetes(datos, normales=False):
         color = p+4+12*n
         if p % 4 or n < 3 or flags < inicio or color+4+4*n > fin:
             continue
-        if pc[color:color+4] != bytes((3, 192, n, 110)):
+        # V4-8 con máscara: el juego sustituye los ceros por el pulso RGBA.
+        mascara = color_animado and pc[color:color+4] == bytes((3, 192, n, 126))
+        if not mascara and pc[color:color+4] != bytes((3, 192, n, 110)):
             continue
         nrm = None
         if pc[flags:flags+4] == bytes((2, 128, n, 97)):
@@ -46,7 +48,7 @@ def paquetes(datos, normales=False):
             (struct.unpack_from("<H", pc, primero+paso*i)[0],
              struct.unpack_from("<3f", pc, p+4+12*i),
              struct.unpack_from("<2h", pc, uv+4+4*i),
-             struct.unpack_from("<4B", pc, color+4+4*i))
+             (128, 128, 128, 128) if mascara else struct.unpack_from("<4B", pc, color+4+4*i))
             for i in range(n)]
         yield (p, vertices, nrm) if normales else (p, vertices)
 
@@ -113,6 +115,46 @@ def reflejo_bg06(datos):
     return next((r for r in secundarios if r[0] == bg + ob), None)
 
 
+def animaciones_material(datos):
+    """Animaciones por material de BG06: {indice: (tipo, registro de 0x80 bytes)}.
+
+    Tras la tabla de materiales (tabla + 64*cantidad) hay una lista de índices u16 de materiales
+    animados; en +0x7e, su número, y desde +0x80, un registro de 0x80 bytes por material. Tipo
+    (+0x00) 2 = desplazamiento de UV: dU, dV en float (+0x28, +0x2c) por fotograma de 59,94 Hz
+    (comprobado con volcados GS en 117 y 130). SLUS 0x25dc80: bit 0 = pulso RGBA,
+    bits 1..2 = modo UV (1 desplazamiento, 2 atlas); bit 3 sin identificar.
+    """
+    a, n = reloc_sections(datos)[0]
+    pc = datos[a:a+n]
+    bg = struct.unpack_from("<I", pc, 4)[0]
+    cantidad = struct.unpack_from("<H", pc, bg+18)[0]
+    lista = bg + struct.unpack_from("<I", pc, bg+28)[0] + 64 * cantidad
+    if lista + 0x80 > n:
+        return {}
+    total = struct.unpack_from("<H", pc, lista + 0x7e)[0]
+    if not 0 < total <= 0x3f or lista + 0x80 * (total + 1) > n:
+        return {}
+    indices = struct.unpack_from(f"<{total}H", pc, lista)
+    if any(i >= cantidad for i in indices):
+        return {}
+    res = {}
+    for k, i in enumerate(indices):
+        r = lista + 0x80 * (k + 1)
+        res[i] = (struct.unpack_from("<I", pc, r)[0], pc[r:r+0x80])
+    return res
+
+
+def scroll_uv(datos):
+    """{indice de material: (dU, dV) por fotograma} de los tipos 2 y 3."""
+    res = {}
+    for i, (tipo, reg) in animaciones_material(datos).items():
+        if tipo & 6 == 2:
+            du, dv = struct.unpack_from("<2f", reg, 0x28)
+            if max(abs(du), abs(dv)) >= 1e-6:
+                res[i] = (0.0 if abs(du) < 1e-6 else du, 0.0 if abs(dv) < 1e-6 else dv)
+    return res
+
+
 def materiales_info(datos):
     """Igual que materiales(), pero devuelve (inicio, fin, textura, info) con metadatos BG06.
 
@@ -152,6 +194,7 @@ def materiales_info(datos):
                 "capa": pc[r+16],
                 "tipo": tipo,
                 "orden": orden,
+                "indice": indice,
             }
             if tipo == 0x202:
                 # Doble pasada: normalmente r+4 es la base y r+6 el reflejo/calcomanía, pero un 33 %
@@ -162,7 +205,7 @@ def materiales_info(datos):
                     d1 = struct.unpack_from("<16I", pc, tabla+64*i1)
                     if id1 == i1:
                         info["base"] = {
-                            "tex": tex1, "dw5": d1[5], "dw8": d1[8], "dw10": d1[10],
+                            "tex": tex1, "indice": i1, "dw5": d1[5], "dw8": d1[8], "dw10": d1[10],
                             "dw12": d1[12] | (d1[13] << 32), "dw14": d1[14],
                             "tcc": 1 if (d1[5] & 0x4) else 0,
                             "vu_mode": (d1[14] >> 8) & 0xF,
@@ -267,9 +310,14 @@ def con_pasadas(datos):
     ti = 0
     fin = 0
     id_gs = info = None
-    for p, vertices, nrm in paquetes(datos, normales=True):
+    pulsos = {i for i, (tipo, _) in animaciones_material(datos).items() if tipo & 1}
+    a, _ = reloc_sections(datos)[0]
+    for p, vertices, nrm in paquetes(datos, normales=True, color_animado=bool(pulsos)):
         while p >= fin:
             inicio, fin, id_gs, info = next(llamadas, (p+1, p+1, None, None))
+        if vertices and datos[a+p+7+12*len(vertices)] == 0x7e and (
+                info is None or info["indice"] not in pulsos):
+            continue
         if vertices and inicio > p:
             raise ValueError(f"Falta material en {p:#x}")
         if vertices and transforms:

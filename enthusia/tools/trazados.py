@@ -148,7 +148,9 @@ def ambiente_rm(datos):
     if fog2 is not None:
         res["niebla_rgb_s2"] = fog2
 
-    for clave, ident in (("niebla_inicio", 3), ("niebla_fin", 5), ("niebla_min", 6), ("gamma_rm", 14)):
+    # SLUS_209.67 0x135318/0x2619b0: FOG lineal de 2,55·(100−id4) en id3 m a 2,55·(100−id6) en id5 m.
+    for clave, ident in (("niebla_inicio", 3), ("niebla_pct_inicio", 4), ("niebla_fin", 5),
+                         ("niebla_min", 6), ("gamma_rm", 14)):
         v = rm_val(ident, 0.0)
         if v is not None:
             res[clave] = float(v)

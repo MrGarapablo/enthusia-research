@@ -14,8 +14,36 @@ def circuito(ranuras):
     return data
 
 
+def _ordenar_superficies(tipos, ventana=3, minimo=0.05):
+    """Limpia la superficie por celda (0 asfalto, 1 tierra, 2 nieve; filas x franjas).
+
+    - Moda a lo largo del circuito (±`ventana` filas) en cada franja, contra las manchas sueltas.
+    - La pista de cada fila lleva una sola superficie, la mayoritaria (las orillas de hojas o tierra de 113 quedaban
+      como franjas sueltas dentro del asfalto).
+    - Márgenes y bordes bajo la barrera: conservan su voto (un arcén de tierra junto al asfalto), salvo asfalto (roca,
+      muros) en una fila suelta, que toma la superficie de la pista.
+    - Un tipo suelto con menos del `minimo` de las celdas sueltas se une al otro (falsos positivos).
+    """
+    n, ancho = tipos.shape
+    idx = (np.arange(n)[:, None] + np.arange(-ventana, ventana + 1)[None, :]) % n
+    votos = np.stack([(tipos[idx] == t).sum(1) for t in range(3)])  # (3, n, ancho)
+    tipos = votos.argmax(0)
+    for i in range(n):
+        pista = tipos[i, 3:ancho-3]
+        fila = np.bincount(pista, minlength=3).argmax()
+        tipos[i, 3:ancho-3] = fila
+        if fila:
+            for k in [*range(3), *range(ancho-3, ancho)]:
+                if tipos[i, k] == 0:
+                    tipos[i, k] = fila
+    sueltas = np.bincount(tipos.ravel(), minlength=3)[1:]
+    if sueltas.sum() and sueltas.min() < minimo * sueltas.sum():
+        tipos[tipos > 0] = 1 + int(sueltas.argmax())
+    return tipos
+
+
 def carretera(largo, centros, derecha, distancias, plazas, perfiles, *, sectores=(), luz_s=None, tuneles=(), mojado=False,
-              abierto=False, salida=0.0, meta=0.0):
+              abierto=False, salida=0.0, meta=0.0, tierra=False, superficie=None, cuenta_superficies=None):
     """RNW4 de dos bordes. `abierto`: carretera punto a punto (sin unir el final con el principio), con la línea de
     salida en `salida` (+0x18) y la meta en `meta` (+0x1C), distancias desde el principio de la carretera, como la
     recta de Las Vegas de GT4 (meta a 399,7 m de 817,1 m)."""
@@ -71,9 +99,12 @@ def carretera(largo, centros, derecha, distancias, plazas, perfiles, *, sectores
     if luz_s is not None:
         v_rows = []
         for i, fila in enumerate(filas):
+            # luz_s(s): un factor para el sol y el cielo, o (sol, cielo). GT4R (Runway::light_at) lee el sol
+            # en el byte A (/255) y el cielo en B (/127): de ellos salen la luz del coche y su sombra (Env0 +0xAB0..).
             f = luz_s(distancias[i])
-            b_sun = max(0, min(255, round(255 * f)))
-            b_sky = max(0, min(127, round(127 * f)))
+            f_sol, f_cielo = f if isinstance(f, tuple) else (f, f)
+            b_sun = max(0, min(255, round(255 * f_sol)))
+            b_sky = max(0, min(127, round(127 * f_cielo)))
             for v in fila:
                 v_rows.append((*v, -1, b_sun, b_sky))
         tabla(0x74, "3fhBB", v_rows)
@@ -95,7 +126,22 @@ def carretera(largo, centros, derecha, distancias, plazas, perfiles, *, sectores
     tabla(0x84, "3fI", muros)
     indices = []
     caras = []
-    for i in range(n - 1 if abierto else n):
+    # Superficie de cada celda (fila i, franja k): `superficie(puntos)` da 0 asfalto, 1 tierra o 2 nieve por centro de
+    # celda; sin ella, todo tierra (`tierra`) o asfalto. Materiales de GT4: tierra como crs/grandcanyon (5 pista, 3
+    # márgenes); nieve, 5 como crs/icerace y crs/nursnow (el humo blanco sale de Env0, `humo_superficies`). Si el
+    # circuito mezcla tierra y nieve, la tierra pasa a 4 (arena) y 3 para que cada una tenga su clase de humo.
+    filas_celda = range(n - 1 if abierto else n)
+    if superficie is not None:
+        centros_celda = np.array([(filas[i][k] + filas[i][k+1] + filas[(i+1) % n][k] + filas[(i+1) % n][k+1]) / 4
+                                  for i in filas_celda for k in range(ancho-1)])
+        tipos = np.asarray(superficie(centros_celda)).reshape(len(filas_celda), ancho-1)
+        tipos = _ordenar_superficies(tipos)
+    else:
+        tipos = np.full((len(filas_celda), ancho-1), 1 if tierra else 0)
+    if cuenta_superficies is not None:
+        cuenta_superficies[:] = np.bincount(tipos.ravel(), minlength=3)
+    mezcla = (tipos == 1).any() and (tipos == 2).any()
+    for i in filas_celda:
         # Ambos lados, también cuatro intervalos antes y después del coche.
         inicio = len(indices)
         if abierto:
@@ -114,7 +160,10 @@ def carretera(largo, centros, derecha, distancias, plazas, perfiles, *, sectores
         road_flags = 0x08 if en_tunel else (0x02 if mojado else 0)
         for k in range(ancho-1):
             a, b = ancho*i+k, ancho*((i+1) % n)+k
-            material = int((k < 3 and margenes[i][0]) or (k >= ancho-4 and margenes[i][1]))
+            margen = bool((k < 3 and margenes[i][0]) or (k >= ancho-4 and margenes[i][1]))
+            # Sueltos para GT4R (sim::loose_surface 2..5); en asfalto, 0 y 1 (piano), como hasta ahora.
+            tipo = tipos[i][k]
+            material = (5 if tipo == 2 else 3 if margen else 4 if mezcla else 5) if tipo else int(margen)
             mat_kind = material | (road_flags << 8)
             caras.extend([(a, a+1, b, mat_kind, flags), (b, a+1, b+1, mat_kind, flags)])
     if len(vertices) > 0xFFFF or len(caras) > 0xFFFF:

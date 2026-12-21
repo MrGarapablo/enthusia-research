@@ -70,6 +70,26 @@ On GT4 PAL with GT4R 0.2.2, the AI drove Test Course in isolated profiles. The w
 | 98 s | 331.0 km/h | 327.9 km/h |
 | Peak recorded | 332.6 km/h | 329.4 km/h |
 
+## Track rendering notes
+
+Measured on the US disc with GT4 PAL and a GT4R build that loads mod AI lines from the virtual filesystem. Executable addresses refer to SLUS-20967. [`autumn_hill.py`](enthusia/tools/autumn_hill.py) applies all of these to every exported track; [`tests/test_track_effects.py`](tests/test_track_effects.py) covers the parsers with synthetic data.
+
+| Topic | Disc or executable observation | GT4R conversion |
+|---|---|---|
+| Fog | `0x1e7490`, `0x135318`, `0x2619b0`: linear fog between `2.55·(100−id4)` at `id3` m and `2.55·(100−id6)` at `id5` m (CSLP/RM ids; 0–2 are the fog color). | GT4R fog is hyperbolic. Far density `b = (100−id6)/100`, distance `A = (id3+id5)/4` to match the midpoint; no fog when `id6 = 0`. `id4` has no equivalent. |
+| Sun | Section 2 `cep` record (168 bytes, named `%03d_00.cep` at `0x1D96C0`): elevation and azimuth in degrees at `+0x48`/`+0x4C`. The azimuth points where the light travels, not towards the sun (checked against a PCSX2 capture of entry 117). | Car light at Env0 `+0xD0`; sun disc and glare at `+0x9DC`/`+0x9E0` with the same direction. The x sign still needs a track with an azimuth near ±90°. |
+| Halos | Draws with `dw14 & 0x20` hold a square at the origin; the world pivot is an `UNPACK V4-32` to `0xFF` inside the packet. | Translated to the pivot and drawn as a crossed pair (GT4R does not billboard track geometry). |
+| Subtractive blends | ALPHA `0x42`/`0x52` (tire marks, shadows). | Emitted as a blend towards black with alpha = texture luminance × vertex alpha. |
+| Haze cards | Vertical `0x44` cards about 32 m tall cross the road with vertex alpha 0 on their top and bottom rows; Enthusia does not show them up close. | Dropped only when the card is vertical (absolute normal y ≤ 0.5); sloped road transitions with the same alpha profile are kept. |
+| Object copies | Many BG06 objects exist in 2–4 copies with chained s windows (flag `0x200000`, window at `+0xE0` of the 0x100-byte parameter block). Some far copies overlap the near window. | One copy per window (the one containing the nearest centerline point); far duplicates whose vertices lie within 3.5 m of an overlapping object are removed. |
+| Material animation | After the BG06 material table (`table + 64·n`): a u16 list of animated materials, count at `+0x7E`, then one 0x80-byte record per material from `+0x80`. Type at `+0`: 1 RGBA pulse, 2 UV scroll (dU, dV floats at `+0x28`/`+0x2C` per 59.94 Hz frame, multiples of 25/4096), 3 scroll + pulse, 4 2×2 or 4×2 bird atlas flip-book, 8 pivots (effect unknown), 9 pulse plus flare placement. 625 animated materials in 42 entries. | Scroll, pulse and atlas become palette (CLUT) animations, since GT4R has no UV scroll on tracks. |
+| Covered sections | CSLE/FP zones of type 210 (tunnels, caves). | GT4R reads two light bytes per RNW4 vertex (sun A/255, sky B/127). Covered zones get sun 0 and a sky value from the RM ambient, with a 6 m ramp at the entrances; Env0 shadow floor `+0xAB8` = 0. |
+| AI line | — | The first `.ad` point of a loop starts one sample after the finish line; otherwise GT4 assigns it almost a full lap and the AI turns around. The `.ad` file follows the format of official GT4R mod courses (slot 1 `ADLN`, sets 2–5). |
+| Surface | No surface field found (CSL, FP, HO and the executable checked). | Textures are classified as asphalt, dirt or snow by mean color; each RNW4 cell votes from nearby vertices and is smoothed along the lap. Dirt uses GT4 materials 5 (road) and 3 (edges); `surface = dirt` or `snow` selects course types 2/3. Tire smoke color per class comes from Env0 `+0x4D0 + 0x44·c`, copied from GT4's Grand Canyon (dirt) or ice race (snow) templates. |
+| Track names | Pointer table at `0x279a48`, one per course index (entry − 112). | Mystic Caveway is 130 (index 18), reverse 180 (68); Loernseering is 127/178. |
+
+Still open: animated traffic on the bridge of entry 117 (probably moved per object id near `0x1c3458`; GT4R would need animated mod course parts), the meaning of animation type 8 and bit 3, snow detection (entry 119 classifies a grey village road as snow), and entry 124, whose centerline does not close.
+
 ## Open questions
 
 1. **Cornering:** repeat both exports with identical tires, assists and racing line. Compare speed and lateral acceleration at the same marker over several laps. Straight-line speed cannot establish cornering grip.
