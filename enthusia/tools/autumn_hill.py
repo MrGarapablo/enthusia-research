@@ -1460,7 +1460,13 @@ def generar(iso, plantilla, destino, *, entrada=113, etiqueta="enth_autumn_hill"
     datos = Enthusia(iso).read(entrada)
     # auto: superficie por celda de RNW4 según la escena (Superficies); asfalto, tierra o nieve: todo el circuito.
     if superficie == "auto":
-        por_celda = Superficies(datos)
+        # La nieve detectada se queda en asfalto: en Enthusia la nieve de Wintertraum (119) agarra 0,76 frente
+        # a 0,81 del adoquín (savestates de PCSX2, rueda +0x74), y los materiales sueltos de GT4 resbalan mucho
+        # más. Para nieve suelta de verdad, --superficie nieve.
+        _sup = Superficies(datos)
+        def por_celda(pts):
+            tipos = np.asarray(_sup(pts))
+            return np.where(tipos == NIEVE, ASFALTO, tipos)
     else:
         tipo = NOMBRES_SUPERFICIE.index(superficie)
         por_celda = lambda pts: np.full(len(pts), tipo)  # noqa: E731
