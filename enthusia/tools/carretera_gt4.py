@@ -26,24 +26,30 @@ def _ordenar_superficies(tipos, ventana=3, minimo=0.05):
     """
     n, ancho = tipos.shape
     idx = (np.arange(n)[:, None] + np.arange(-ventana, ventana + 1)[None, :]) % n
-    votos = np.stack([(tipos[idx] == t).sum(1) for t in range(3)])  # (3, n, ancho)
+    votos = np.stack([(tipos[idx] == t).sum(1) for t in range(CLASES)])  # (CLASES, n, ancho)
     tipos = votos.argmax(0)
     for i in range(n):
         pista = tipos[i, 3:ancho-3]
-        fila = np.bincount(pista, minlength=3).argmax()
+        fila = np.bincount(pista, minlength=CLASES).argmax()
         tipos[i, 3:ancho-3] = fila
-        if fila:
+        if fila in (1, 2):
             for k in [*range(3), *range(ancho-3, ancho)]:
                 if tipos[i, k] == 0:
                     tipos[i, k] = fila
-    sueltas = np.bincount(tipos.ravel(), minlength=3)[1:]
+    sueltas = np.bincount(tipos.ravel(), minlength=CLASES)[1:3]
     if sueltas.sum() and sueltas.min() < minimo * sueltas.sum():
-        tipos[tipos > 0] = 1 + int(sueltas.argmax())
+        tipos[(tipos == 1) | (tipos == 2)] = 1 + int(sueltas.argmax())
     return tipos
 
 
+# Clases de superficie por celda: 0 asfalto (material 0, 1 en los márgenes), 1 tierra (5 pista, 3 márgenes; 4 y 3
+# si hay nieve), 2 nieve suelta (5), 3 agarre alto (9, 110 %), 4 firme de menos agarre con compuesto de calle (1, 90 %).
+CLASES = 5
+
+
 def carretera(largo, centros, derecha, distancias, plazas, perfiles, *, sectores=(), luz_s=None, tuneles=(), mojado=False,
-              abierto=False, salida=0.0, meta=0.0, tierra=False, superficie=None, cuenta_superficies=None):
+              abierto=False, salida=0.0, meta=0.0, tierra=False, superficie=None, cuenta_superficies=None,
+              cuenta_materiales=None):
     """RNW4 de dos bordes. `abierto`: carretera punto a punto (sin unir el final con el principio), con la línea de
     salida en `salida` (+0x18) y la meta en `meta` (+0x1C), distancias desde el principio de la carretera, como la
     recta de Las Vegas de GT4 (meta a 399,7 m de 817,1 m)."""
@@ -139,7 +145,7 @@ def carretera(largo, centros, derecha, distancias, plazas, perfiles, *, sectores
     else:
         tipos = np.full((len(filas_celda), ancho-1), 1 if tierra else 0)
     if cuenta_superficies is not None:
-        cuenta_superficies[:] = np.bincount(tipos.ravel(), minlength=3)
+        cuenta_superficies[:] = np.bincount(tipos.ravel(), minlength=CLASES)[:len(cuenta_superficies)]
     mezcla = (tipos == 1).any() and (tipos == 2).any()
     for i in filas_celda:
         # Ambos lados, también cuatro intervalos antes y después del coche.
@@ -163,7 +169,14 @@ def carretera(largo, centros, derecha, distancias, plazas, perfiles, *, sectores
             margen = bool((k < 3 and margenes[i][0]) or (k >= ancho-4 and margenes[i][1]))
             # Sueltos para GT4R (sim::loose_surface 2..5); en asfalto, 0 y 1 (piano), como hasta ahora.
             tipo = tipos[i][k]
-            material = (5 if tipo == 2 else 3 if margen else 4 if mezcla else 5) if tipo else int(margen)
+            if tipo == 3:
+                material = 9
+            elif tipo == 4:
+                material = 1
+            else:
+                material = (5 if tipo == 2 else 3 if margen else 4 if mezcla else 5) if tipo else int(margen)
+            if cuenta_materiales is not None:
+                cuenta_materiales[material] = cuenta_materiales.get(material, 0) + 1
             mat_kind = material | (road_flags << 8)
             caras.extend([(a, a+1, b, mat_kind, flags), (b, a+1, b+1, mat_kind, flags)])
     if len(vertices) > 0xFFFF or len(caras) > 0xFFFF:

@@ -1118,7 +1118,7 @@ MAX_FILAS_RNW4 = 2000
 
 
 def carretera(datos, *, invertir_filas=False, sectores=None, salida_meta=None, galeria=False, entrada=None,
-              tierra=False, superficie=None, cuenta_superficies=None):
+              tierra=False, superficie=None, cuenta_superficies=None, cuenta_materiales=None):
     """RNW4, IA y mapa. Con el eje abierto (Dragon Range) la carretera es punto a punto: `salida_meta` da la línea
     de salida y la meta (m) del ELF, que van a la cabecera RNW4 (+0x18, +0x1C)."""
     muestras, largo, cerrado, error = eje(datos)
@@ -1196,7 +1196,7 @@ def carretera(datos, *, invertir_filas=False, sectores=None, salida_meta=None, g
     road = carretera_gt4.carretera(largo, centros, normales, dist, slots, perfiles,
                                    sectores=cortes, luz_s=luz,
                                    tuneles=tuneles, abierto=abierto, tierra=tierra, superficie=superficie,
-                                   cuenta_superficies=cuenta_superficies,
+                                   cuenta_superficies=cuenta_superficies, cuenta_materiales=cuenta_materiales,
                                    salida=salida_meta[0] if abierto else 0.0, meta=salida_meta[1] if abierto else 0.0)
     lineas = lineas_ia(datos, wps, s, n, largo)
     lineas_fijas = [
@@ -1354,8 +1354,61 @@ def _configurar_env_nublado(env, datos):
     configurar_env(env, datos)
 
 
-ASFALTO, TIERRA, NIEVE = 0, 1, 2
+ASFALTO, TIERRA, NIEVE, AGARRE_ALTO, CALLE_LENTO = 0, 1, 2, 3, 4
 NOMBRES_SUPERFICIE = ("asfalto", "tierra", "nieve")
+NOMBRES_CLASE = (*NOMBRES_SUPERFICIE, "agarre alto", "firme lento")
+# Índices de Enthusia de los circuitos de tierra con f2 < 0,05: 0x10 (83 %) domina con 0x0e en 130 y 131.
+_TIERRA_EXTRA = {0x10}
+# Nieve de Wintertraum (119): 0x16 (68 %, f2 0,01) va con compuesto de calle; 0x17 (68 %, f2 0,1: resistencia a la
+# rodadura de material suelto, como 0x0b o 0x21) es la nieve suelta de los márgenes y la plaza.
+_NIEVE_SUELTA = {0x17}
+
+
+def clase_superficie(fila, indice):
+    """Clase de celda (carretera_gt4) de un índice de la tabla 0x39F948 con su fila (f0..f5, agarre relativo).
+
+    Agarre ≥ 105 % -> agarre alto (material 9); 95-104 % -> asfalto (0); 85-94 % -> material 1 (90 %); por debajo,
+    tierra si rueda con f2 ≥ 0,05 o es de los circuitos de tierra, nieve suelta 0x17 y el resto (adoquín 0x14/0x15,
+    nieve 0x16...) material 1. El material 6 (mojado, 80 %) no se usa: en GT4R es superficie de tipo 2
+    (rules_effects slide_kind: chirrido y salpicaduras de mojado) y ensucia el coche."""
+    agarre, f2 = fila[6], fila[2]
+    if indice < 0:
+        return ASFALTO
+    if agarre >= 1.045:
+        return AGARRE_ALTO
+    if agarre >= .945:
+        return ASFALTO
+    if agarre >= .845:
+        return CALLE_LENTO
+    if indice in _NIEVE_SUELTA:
+        return NIEVE
+    if f2 >= .049 or indice in _TIERRA_EXTRA:  # 0,05 en float32 queda en 0,04999…
+        return TIERRA
+    return CALLE_LENTO
+
+
+class SuperficiesCSL:
+    """Índice de superficie de Enthusia por punto, según las franjas del CSL (trazados.SuperficieCSL)."""
+
+    def __init__(self, datos):
+        from trazados import SuperficieCSL
+        self.csl = SuperficieCSL(datos)
+        m = np.array(eje(datos)[0])
+        self.s, self.p = m[:, 0], m[:, [1, 5, 2]]
+        t = np.gradient(self.p, axis=0)
+        t[:, 1] = 0
+        self.t = t / np.linalg.norm(t, axis=1)[:, None]
+        self.arbol = cKDTree(self.p * (1, 2, 1))
+
+    def __call__(self, puntos):
+        puntos = np.asarray(puntos, float)
+        _, k = self.arbol.query(puntos * (1, 2, 1))
+        d = puntos - self.p[k]
+        t = self.t[k]
+        s = self.s[k] + (d * t).sum(1)
+        # q = (-tz, 0, tx) apunta a la derecha (laterales); el lateral CSL es positivo a la izquierda.
+        lateral = -(d[:, 0]*-t[:, 2] + d[:, 2]*t[:, 0])
+        return np.array([self.csl(a, b) for a, b in zip(s, lateral)], int)
 
 
 def tipo_textura(img):
@@ -1458,19 +1511,32 @@ def generar(iso, plantilla, destino, *, entrada=113, etiqueta="enth_autumn_hill"
     if destino.exists():
         raise FileExistsError(destino)
     datos = Enthusia(iso).read(entrada)
-    # auto: superficie por celda de RNW4 según la escena (Superficies); asfalto, tierra o nieve: todo el circuito.
+    # auto: superficie por celda de RNW4 según las franjas del CSL (la que lee el juego para cada rueda), o, si el
+    # circuito no las trae, según las texturas de la escena (Superficies); asfalto, tierra o nieve: todo el circuito.
+    indices = {}  # celdas por índice de Enthusia (antes de limpiarlas)
     if superficie == "auto":
-        # La nieve detectada se queda en asfalto: en Enthusia la nieve de Wintertraum (119) agarra 0,76 frente
-        # a 0,81 del adoquín (savestates de PCSX2, rueda +0x74), y los materiales sueltos de GT4 resbalan mucho
-        # más. Para nieve suelta de verdad, --superficie nieve.
-        _sup = Superficies(datos)
-        def por_celda(pts):
-            tipos = np.asarray(_sup(pts))
-            return np.where(tipos == NIEVE, ASFALTO, tipos)
+        _csl = SuperficiesCSL(datos)
+        if not _csl.csl.vacio:
+            from trazados import tabla_superficies_elf
+            tabla = tabla_superficies_elf(iso)
+
+            def por_celda(pts):
+                idx = _csl(pts)
+                for i in idx:
+                    indices[int(i)] = indices.get(int(i), 0) + 1
+                return np.array([clase_superficie(tabla[i] if i >= 0 else None, i) for i in idx], int)
+        else:
+            # Reserva por textura. La nieve detectada se queda en asfalto (agarre de Enthusia, ver clase_superficie).
+            _sup = Superficies(datos)
+
+            def por_celda(pts):
+                tipos = np.asarray(_sup(pts))
+                return np.where(tipos == NIEVE, ASFALTO, tipos)
     else:
         tipo = NOMBRES_SUPERFICIE.index(superficie)
         por_celda = lambda pts: np.full(len(pts), tipo)  # noqa: E731
-    cuenta = np.zeros(3, int)  # celdas de RNW4 por superficie, tras limpiarlas (carretera_gt4)
+    cuenta = np.zeros(len(NOMBRES_CLASE), int)  # celdas de RNW4 por clase, tras limpiarlas (carretera_gt4)
+    materiales = {}  # celdas por material RNW4
     tpl = G.slots_of(plantilla.read_bytes())
     env = bytearray(tpl[32])
     if env[:4] != b"Env0":
@@ -1485,9 +1551,14 @@ def generar(iso, plantilla, destino, *, entrada=113, etiqueta="enth_autumn_hill"
     abierto = not eje(datos)[2]
     road, ai, ad, mapa = carretera(datos, sectores=cortes, salida_meta=salida_meta,
                                    galeria=entrada == 121, entrada=entrada, superficie=por_celda,
-                                   cuenta_superficies=cuenta)
+                                   cuenta_superficies=cuenta, cuenta_materiales=materiales)
     total = cuenta.sum() or 1
-    print("Superficie por celda: " + ", ".join(f"{n} {100*c/total:.0f} %" for n, c in zip(NOMBRES_SUPERFICIE, cuenta)))
+    if indices:
+        n_idx = sum(indices.values())
+        print("Índice de Enthusia por celda (CSL): " + ", ".join(
+            f"{'sin franja' if i < 0 else f'0x{i:02x}'} {100*c/n_idx:.1f} %" for i, c in sorted(indices.items())))
+    print("Superficie por celda: " + ", ".join(f"{n} {100*c/total:.0f} %" for n, c in zip(NOMBRES_CLASE, cuenta) if c))
+    print("Material RNW4 por celda: " + ", ".join(f"{m}: {100*c/total:.1f} %" for m, c in sorted(materiales.items())))
     # Ficha: la superficie suelta (tierra o nieve) si cubre al menos el 40 % de las celdas.
     suelta = TIERRA if cuenta[TIERRA] >= cuenta[NIEVE] else NIEVE
     clave = {TIERRA: "dirt", NIEVE: "snow"}[suelta] if cuenta[suelta] / total >= 0.4 else None
@@ -1534,8 +1605,8 @@ if __name__ == "__main__":
     parser.add_argument("--nombre", default="Autumn Hill", help="Nombre visible del circuito")
     parser.add_argument("--indice-elf", type=int, default=1, help="Índice en la tabla de sectores 0x37ff90 de SLUS_209.67")
     parser.add_argument("--superficie", choices=("auto", *NOMBRES_SUPERFICIE), default="auto",
-                        help="Superficie de la calzada; auto: por celda de RNW4 según las texturas de la escena "
-                             "(Superficies)")
+                        help="Superficie de la calzada; auto: por celda de RNW4 según las franjas de superficie del "
+                             "CSL (o las texturas de la escena si no las hay)")
     args = parser.parse_args()
     generar(args.iso, args.plantilla, args.destino,
                       entrada=args.entrada, etiqueta=args.etiqueta, nombre=args.nombre, indice_elf=args.indice_elf,

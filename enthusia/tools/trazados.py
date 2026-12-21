@@ -343,6 +343,88 @@ def sectores_elf(iso, indice_circuito):
     return cortes
 
 
+def franjas_superficie(datos):
+    """Superficie física del CSL: por tramo del eje, franjas transversales y rangos de distancia con su índice.
+
+    El juego (0x1070e8 -> 0x101e68/0x101d90 -> 0x1013b8, NTSC) busca el tramo por distancia y, en él, la franja que
+    contiene el desplazamiento lateral; la palabra de superficie de la rueda (coche +0xDF0 + 0xF0·rueda) es
+    (valor << 8) | 1 del rango de capa 1 o 2 que contiene s, e índice de la tabla 0x39F948 = valor − 1.
+    Formato: tramo p = 64 + 80·i, +68 (tabla, franjas, base); franja de 16 B en curvas+tabla: (curva A, curva B,
+    rangos, n), curvas en curvas+base+desplazamiento (perfiles laterales con signo CSL, positivo a la izquierda);
+    rango de 16 B en curvas+base+rangos: (s_ini, s_fin, capa, valor). La capa 3 no es superficie de rueda.
+    Devuelve [(s_tramo, [(curva_a, curva_b, [(s_ini, s_fin, indice), ...]), ...]), ...] (curvas: bases para perfil)."""
+    csl = bloque_csl(datos)
+    n, _, curvas = struct.unpack_from("<III", csl, 52)
+    salida = []
+    for i in range(n):
+        p = 64 + 80*i
+        s_tramo = struct.unpack_from("<f", csl, p+32)[0]
+        tabla, cantidad, base = struct.unpack_from("<III", csl, p+68)
+        franjas = []
+        for j in range(cantidad):
+            a, b, rangos, nr = struct.unpack_from("<IIII", csl, curvas+tabla+16*j)
+            lista = []
+            for k in range(nr):
+                s0, s1, capa, valor = struct.unpack_from("<ffII", csl, curvas+base+rangos+16*k)
+                if capa in (1, 2) and valor > 0:
+                    lista.append((s0, s1, valor - 1))
+            franjas.append((curvas+base+a, curvas+base+b, lista))
+        salida.append((s_tramo, franjas))
+    return salida
+
+
+class SuperficieCSL:
+    """Índice de superficie de Enthusia en (s, lateral CSL), o -1 si no hay franja ni rango."""
+
+    def __init__(self, datos):
+        self.csl = bloque_csl(datos)
+        self.tramos = franjas_superficie(datos)
+        self.inicios = [t[0] for t in self.tramos]
+        self.vacio = not any(r for _, fr in self.tramos for *_, r in fr)
+
+    def __call__(self, s, lateral):
+        import bisect
+        i = max(0, bisect.bisect_right(self.inicios, s) - 1)
+        # Cada franja ocupa desde su línea (curva A, lateral) hasta la de la franja siguiente, hacia la derecha; la
+        # curva B es la altura, como en `laterales`. Wintertraum (119): el adoquín de meta (0x14) entre +10,2 y
+        # −6,0 m y la nieve (0x16) entre +5 y −5 m, como en los savestates.
+        franjas = self.tramos[i][1]
+        lineas = []
+        for a, _b, _r in franjas:
+            try:
+                lineas.append(_perfil_clamp(self.csl, a, s))
+            except ValueError:
+                lineas.append(None)
+        mejor, dmin = -1, math.inf
+        for j, (_a, _b, rangos) in enumerate(franjas[:-1]):
+            indice = next((v for s0, s1, v in rangos if s0 - .01 <= s <= s1 + .01), None)
+            if indice is None or lineas[j] is None:
+                continue
+            siguiente = next((x for x in lineas[j+1:] if x is not None), None)
+            if siguiente is None:
+                continue
+            lo, hi = min(lineas[j], siguiente), max(lineas[j], siguiente)
+            d = 0.0 if lo <= lateral <= hi else min(abs(lateral - lo), abs(lateral - hi))
+            if d < dmin:
+                mejor, dmin = indice, d
+        return mejor
+
+
+def tabla_superficies_elf(iso):
+    """Tabla de superficies de SLUS_209.67 (0x39F948, 38 entradas de 6 floats) con el agarre relativo.
+
+    f0, f1: agarre (con a1=1, rueda +0x74 = f0·x − f0 + f1; x = 1,2 en el coche medido); f2: resistencia a la
+    rodadura (0x111f38: (f2 + 0,01)·…); f3: entero, ×0,4 si no es 0 (0x110050; 0 en todas); f4, f5: periodo y
+    amplitud del traqueteo (0x18ac18). Agarre relativo = (0,2·f0 + f1) / (0,2·f0 + f1 de 0x02, asfalto)."""
+    with open(iso, "rb") as f:
+        lba, sz = iso_find(f, "SLUS_209.67")
+        f.seek(lba * 2048)
+        elf = f.read(sz)
+    filas = [struct.unpack_from("<6f", elf, 0x39F948 - 0xFF000 + 24*i) for i in range(38)]
+    ref = .2*filas[2][0] + filas[2][1]
+    return [(*fila, (.2*fila[0] + fila[1]) / ref) for fila in filas]
+
+
 def laterales(datos, distancias):
     """Secciones de izquierda a derecha (distancia lateral, altura relativa)."""
     csl = bloque_csl(datos)
