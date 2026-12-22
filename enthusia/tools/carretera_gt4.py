@@ -43,8 +43,11 @@ def _ordenar_superficies(tipos, ventana=3, minimo=0.05):
 
 
 # Clases de superficie por celda: 0 asfalto (material 0, 1 en los márgenes), 1 tierra (5 pista, 3 márgenes; 4 y 3
-# si hay nieve), 2 nieve suelta (5), 3 agarre alto (9, 110 %), 4 firme de menos agarre con compuesto de calle (1, 90 %).
-CLASES = 5
+# si hay nieve), 2 nieve suelta (5), 3 agarre alto (9, 110 %), 4 firme de menos agarre con compuesto de calle (1, 90 %),
+# 5 adoquín mojado: una fila de cada FILAS_AGUA es material 12 con la marca de mojado (GT4R levanta agua, pero esa
+# superficie, la 21, no bota) y el resto material 1 (bota 5 mm, sin agua). Al rodar se notan los dos efectos.
+CLASES = 6
+FILAS_AGUA = 3
 
 
 def carretera(largo, centros, derecha, distancias, plazas, perfiles, *, sectores=(), luz_s=None, tuneles=(), mojado=False,
@@ -171,13 +174,13 @@ def carretera(largo, centros, derecha, distancias, plazas, perfiles, *, sectores
             tipo = tipos[i][k]
             if tipo == 3:
                 material = 9
-            elif tipo == 4:
-                material = 1
+            elif tipo in (4, 5):
+                material = 12 if tipo == 5 and i % FILAS_AGUA == 0 else 1
             else:
                 material = (5 if tipo == 2 else 3 if margen else 4 if mezcla else 5) if tipo else int(margen)
             if cuenta_materiales is not None:
                 cuenta_materiales[material] = cuenta_materiales.get(material, 0) + 1
-            mat_kind = material | (road_flags << 8)
+            mat_kind = material | ((road_flags | (0x02 if material == 12 else 0)) << 8)
             caras.extend([(a, a+1, b, mat_kind, flags), (b, a+1, b+1, mat_kind, flags)])
     if len(vertices) > 0xFFFF or len(caras) > 0xFFFF:
         raise ValueError(f"RNW4 con {len(vertices)} vértices y {len(caras)} caras: el máximo es 65535 (índices de 16 bits)")

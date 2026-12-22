@@ -99,13 +99,16 @@ def _construir_con_aditivos(builder, materiales, nodos_opacos, nodos_aditivos, *
     return builder.build()
 
 
+# Clase de humo 5 de Env0 (agua pulverizada), como crs/tsukuba_wet.
+SPRAY_AGUA = (1.04, 1.04, 1.04, 0.07, 1.0, 3.2, 1.26, 246.0, 0.04, 0.0)
+
+
 def _configurar_spray_mojado(env):
     """Configura el spray de agua en neumáticos al estilo de crs/tsukuba_wet de GT4."""
     struct.pack_into("<3i", env, 0x914, 2, 0x48, 2)  # div_w=2, blend=0x48 (aditivo), div_h=2
     # kind 0: bruma fría; kind 5: spray de agua en calzada mojada
     struct.pack_into("<4f", env, 0x4D0, 0.44, 0.44, 0.48, 1.0)
-    struct.pack_into("<10f", env, 0x4D0 + 0x44 * 5,
-                     1.04, 1.04, 1.04, 0.07, 1.0, 3.2, 1.26, 246.0, 0.04, 0.0)
+    struct.pack_into("<10f", env, 0x4D0 + 0x44 * 5, *SPRAY_AGUA)
 
 
 def capas(datos):
@@ -226,12 +229,12 @@ def generar(iso, plantilla, destino):
     crs.write_bytes(circuito(slots))
     crs.with_suffix(".ad").write_bytes(ad)
     (destino / "mod.ini").write_text(
-        "[mod]\nname = Marco Strada Night (Enthusia)\nversion = 0.5\n"
+        "[mod]\nname = Marco Strada Night (Enthusia)\nversion = 0.6\n"
         "description = Marco Strada nocturno sin backdrop de route5, pasada aditiva separada, mar nocturno, gamma suave, spray mojado (tsukuba_wet), parciales exactos (540/1165 m), CRSS/REP4 e IA .ad.\n",
         encoding="utf-8")
     ficha = destino / "courses/enth_marco_night.ini"
     ficha.parent.mkdir(parents=True, exist_ok=True)
-    ficha.write_text("[course]\nname = Marco Strada Night\ncars = 6\n", encoding="utf-8")
+    ficha.write_text("[course]\nname = Marco Strada Night\ncars = 6\n[conditions]\nroad = wet\n", encoding="utf-8")
     print(crs)
 
 

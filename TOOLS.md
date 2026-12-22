@@ -50,13 +50,14 @@ python enthusia/tools/autumn_hill.py "$ISO" "$BASE" "$GT4R_DATA_DIR/mods/enth_se
 python enthusia/tools/marco_strada.py "$ISO" "$BASE" "$GT4R_DATA_DIR/mods/marco"
 ```
 
-`--indice-elf` selects the sector timing table in the US executable. It differs from the disc entry: the index is the entry minus 112 (Mystic Caveway is entry 130 with `--indice-elf 18`; its reverse, 180, uses 68). `--superficie auto|asfalto|tierra|nieve` sets the road surface; `auto` classifies each RNW4 cell from the scene textures and writes `surface = dirt` or `snow` to the course file when loose surface covers at least 40% of the road. See [track rendering notes](RESEARCH.md#track-rendering-notes) for fog, sun, material animation and AI line details. The second exporter builds Marco Strada at night (120). Use matching GT4R tools with upstream change #687 for loading mod AI lines from the virtual filesystem. Point-to-point finishes on Dragon Range require additional engine support. The temporary profile may be removed by the operating system.
+`--indice-elf` selects the sector timing table in the US executable. It differs from the disc entry: the index is the entry minus 112 (Mystic Caveway is entry 130 with `--indice-elf 18`; its reverse, 180, uses 68). `--superficie auto|asfalto|tierra|nieve` sets the road surface; `auto` reads each RNW4 cell's surface from the CSL strips (scene textures are the fallback) and writes `surface = dirt` or `snow` to the course file when loose surface covers at least 40% of the road, or `road = wet` on rainy tracks. See [track rendering notes](RESEARCH.md#track-rendering-notes) for fog, sun, material animation and AI line details. The second exporter builds Marco Strada at night (120). Use matching GT4R tools with upstream change #687 for loading mod AI lines from the virtual filesystem. Point-to-point finishes on Dragon Range require additional engine support. The temporary profile may be removed by the operating system.
 
 | Module | Purpose |
 |---|---|
 | `trazados`, `carretera_gt4` | Reconstruct the CSL path, sample track boundaries and build RNW4 road data. |
 | `escenario`, `texturas_bg` | Read BG06 scenery, draw state, GS02 textures and section 7 palette curves. |
 | `autumn_hill`, `marco_strada` | Build experimental course mods and the dedicated nighttime variant. |
+| `moviles` | Convert traffic, birds and other moving scenery to animated GT4R models. Used by `autumn_hill`. |
 | `gt3course`, `trk2gt3` | Shared binary writers, racing-line fitting and HUD map generation. The map uses ImageMagick when available or Pillow otherwise. |
 
 ## Script index

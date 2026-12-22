@@ -46,7 +46,9 @@ def bloque_csl(datos):
         raise ValueError("Falta CSL")
     largo = struct.unpack_from("<f", csl, 48)[0]
     pvc = secciones[5]
-    if pvc[:4] != b"PVC\0" or abs(struct.unpack_from("<f", pvc, 20)[0] - largo) > .01:
+    # La visibilidad PVC repite la longitud del eje, pero no siempre al centímetro (124/175: 9 cm más que
+    # su CSL). Solo sirve para detectar datos de otro trazado.
+    if pvc[:4] != b"PVC\0" or abs(struct.unpack_from("<f", pvc, 20)[0] - largo) > 1:
         raise ValueError("Longitud PVC incompatible")
     return csl
 
@@ -381,6 +383,10 @@ class SuperficieCSL:
         self.tramos = franjas_superficie(datos)
         self.inicios = [t[0] for t in self.tramos]
         self.vacio = not any(r for _, fr in self.tramos for *_, r in fr)
+        # En los circuitos de sentido inverso las franjas están reflejadas sin desplazar los rangos: cada uno va con
+        # la línea que cierra la franja, no con la que la abre, y la que queda sin rangos es la primera, no la última.
+        self.inverso = (any(not fr[0][2] for _, fr in self.tramos if fr)
+                        and all(fr[-1][2] for _, fr in self.tramos if fr))
 
     def __call__(self, s, lateral):
         import bisect
@@ -396,11 +402,12 @@ class SuperficieCSL:
             except ValueError:
                 lineas.append(None)
         mejor, dmin = -1, math.inf
-        for j, (_a, _b, rangos) in enumerate(franjas[:-1]):
+        for j, (_a, _b, rangos) in enumerate(franjas):
             indice = next((v for s0, s1, v in rangos if s0 - .01 <= s <= s1 + .01), None)
             if indice is None or lineas[j] is None:
                 continue
-            siguiente = next((x for x in lineas[j+1:] if x is not None), None)
+            otras = lineas[:j][::-1] if self.inverso else lineas[j+1:]
+            siguiente = next((x for x in otras if x is not None), None)
             if siguiente is None:
                 continue
             lo, hi = min(lineas[j], siguiente), max(lineas[j], siguiente)

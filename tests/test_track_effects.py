@@ -4,15 +4,19 @@ import struct
 import sys
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import numpy as np
 from PIL import Image
 from scipy.spatial import cKDTree
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "enthusia/tools"))
-from autumn_hill import (ASFALTO, NIEVE, TIERRA, _cortina_bruma, _luz_diurna_coches,
-                         sol_cep, tipo_textura)
+import trazados
+from autumn_hill import (ADOQUIN_MOJADO, ASFALTO, NIEVE, SECA_DE_MOJADA, TIERRA, _cortina_bruma, _luz_diurna_coches,
+                         clase_superficie, sol_cep, tipo_textura)
 from escenario import animaciones_material, scroll_uv
+from marco_strada import _marcar_mojado
+from moviles import objetos_moviles
 
 
 def container(*sections):
@@ -119,6 +123,54 @@ class SurfaceTests(unittest.TestCase):
         snow = Image.fromarray(np.tile(np.array([[170], [200]], np.uint8), (4, 8)).repeat(3).reshape(8, 8, 3))
         self.assertEqual(tipo_textura(snow), NIEVE)
         self.assertIsNone(tipo_textura(Image.new("RGB", (8, 8), (2, 2, 2))))
+
+    def test_surface_index_classes(self):
+        row = (0.8, 0.6, 0.0, 0.0, 1.0, 0.01, 0.68)
+        self.assertEqual(clase_superficie(row, 0x16), NIEVE)
+        self.assertEqual(clase_superficie(row, 0x14), ADOQUIN_MOJADO)
+        self.assertEqual(clase_superficie(row, 0x0C), TIERRA)
+        self.assertEqual(clase_superficie(None, -1), ASFALTO)
+        self.assertEqual(SECA_DE_MOJADA[0x01], 0x00)
+
+    def surface(self, strips, s, lateral):
+        lines = {i: x for i, (x, _ranges) in enumerate(strips)}
+        sections = [(0.0, [(i, i, ranges) for i, (_x, ranges) in enumerate(strips)])]
+        with mock.patch.object(trazados, "bloque_csl", return_value=b""), \
+                mock.patch.object(trazados, "franjas_superficie", return_value=sections), \
+                mock.patch.object(trazados, "_perfil_clamp", side_effect=lambda _csl, a, _s: lines[a]):
+            return trazados.SuperficieCSL(b"")(s, lateral)
+
+    def test_forward_strip_starts_at_its_line(self):
+        strips = [(8.0, [(0, 100, 9)]), (5.0, [(0, 100, 0)]), (-5.0, [])]
+        self.assertEqual([self.surface(strips, 50, x) for x in (7.0, 0.0)], [9, 0])
+
+    def test_reverse_strip_ends_at_its_line(self):
+        strips = [(5.0, []), (-5.0, [(0, 100, 0)]), (-8.0, [(0, 100, 9)])]
+        self.assertEqual([self.surface(strips, 50, x) for x in (0.0, -7.0)], [0, 9])
+
+    def test_wet_flag_skips_tunnels(self):
+        road = bytearray(0x80 + 24)
+        struct.pack_into("<H", road, 0x48, 2)
+        struct.pack_into("<I", road, 0x78, 0x80)
+        road[0x80 + 12 + 7] = 0x08
+        wet = _marcar_mojado(road)
+        self.assertEqual((wet[0x87], wet[0x87 + 12]), (0x02, 0x08))
+
+
+class MovingObjectTests(unittest.TestCase):
+    def test_only_objects_with_speed_and_travel_move(self):
+        bg, params = 0x20, 0x620
+        pc = bytearray(params + 0x200)
+        struct.pack_into("<II", pc, 4, bg, params)
+        struct.pack_into("<I", pc, 0x10, params)
+        struct.pack_into("<H", pc, bg + 0x10, 2)
+        struct.pack_into("<HH", pc, bg + 0x18, 0, 2)
+        for i in range(2):
+            struct.pack_into("<I", pc, bg + 0x100 * i + 0x20, 0x300 + 0x40 * i)
+        struct.pack_into("<I3f", pc, params + 0xB0, 0, 127.75, -50.0, 50.0)
+        found = objetos_moviles(container(bytes(pc)))
+        self.assertEqual(len(found), 1)
+        self.assertEqual((found[0].inicio, found[0].fin), (-50.0, 50.0))
 
 
 if __name__ == "__main__":

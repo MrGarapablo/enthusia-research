@@ -81,6 +81,8 @@ def rangos_bg06(datos):
     más altos, copas oscuras y telones de bosque superpuestos). El nodo 0 (+0x20) contiene el skybox.
     """
     a, tam = reloc_sections(datos)[0]
+    if not tam:
+        raise ValueError("La entrada no trae escenario (sección PC vacía)")
     pc = datos[a:a+tam]
     bg, fin = struct.unpack_from("<II", pc, 4)
     if pc[bg:bg+4] != b"BG06":
