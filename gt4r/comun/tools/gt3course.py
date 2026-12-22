@@ -156,16 +156,21 @@ def _vif(cmd, num, addr, payload):
     return code + bytes(p)
 
 
-def vif_packet(verts, strips, textured=True, blend=False, normals=None, env=False):
+def vif_packet(verts, strips, textured=True, blend=False, normals=None, env=False, uv2=None):
     """verts: [(x, y, z, u, v, r, g, b, a)] (color en unidades de GS, 0x80 = 1,0); strips: longitudes.
-    Mismo orden de UNPACK que los paquetes de GT3: etiqueta GIF, posiciones, tabla de tiras, colores, ST."""
+    Mismo orden de UNPACK que los paquetes de GT3: etiqueta GIF, posiciones, tabla de tiras, colores, ST.
+    uv2: UV del segundo fotograma clave (misma posición y color); el peso lo pone la orden 0x4C de un MDLS."""
     n = len(verts)
     assert 3 <= n <= 255 and sum(strips) == n and len(strips) < 255
+    assert uv2 is None or (n <= 32 and textured and not env)  # cada fotograma ocupa la mitad de su zona de la VU
     prim = 0x0C | (0x10 if textured else 0) | 0x20 | (0x40 if blend else 0)  # tira, IIP, TME, FGE, ABE
     gif = struct.pack('<III', n | 0x8000, (1 << 14) | (prim << 15) | (3 << 28), 0x412)
     out = bytearray()
     out += _vif(0x68, 1, 0xC0, gif)
-    out += _vif(0x68, n, 0x00, b''.join(struct.pack('<3f', *v[:3]) for v in verts))
+    posiciones = b''.join(struct.pack('<3f', *v[:3]) for v in verts)
+    out += _vif(0x68, n, 0x00, posiciones)
+    if uv2 is not None:
+        out += _vif(0x68, n, 0x20, posiciones)
     out += _vif(0x62, len(strips) + 1, 0x40, bytes([len(strips)] + [(s - 2) * 3 for s in strips]))
     if env:
         # pase de reflejo (chunk kind 2): colores (peso del reflejo) en 0x80 y la normal en el hueco de las UV
@@ -181,6 +186,8 @@ def vif_packet(verts, strips, textured=True, blend=False, normals=None, env=Fals
         out += _vif(0x6E, n, 0x80, b''.join(bytes(v[5:9]) for v in verts))
     if textured:
         out += _vif(0x74, n, 0x40, b''.join(struct.pack('<2f', v[3], v[4]) for v in verts))
+        if uv2 is not None:
+            out += _vif(0x74, n, 0x60, b''.join(struct.pack('<2f', *t) for t in uv2))
     align(out, 16)
     return bytes(out)
 

@@ -1,6 +1,6 @@
 """Banco de Drive: escenario BG06 y superficie provisional sobre el eje CSL."""
 import argparse
-from collections import defaultdict
+from collections import Counter, defaultdict
 from fractions import Fraction
 import math
 from pathlib import Path
@@ -15,10 +15,12 @@ from escenario import (ENTORNO, animaciones_material, con_material_info, con_pas
                        rangos_bg06, reflejo_bg06, scroll_uv)
 import carretera_gt4
 import moviles
+import nevada
+from visibilidad import Visibilidad
 from texturas_bg import dilatar_alfa, texturas
 from trazados import (
     Enthusia, ambiente_rm, camaras_sec4, eje, laterales, linea_carrera,
-    parrilla, reloc_sections, salida_meta_elf, sectores_elf, suavizar_lateral, zonas_fp,
+    obstaculos, parrilla, reloc_sections, salida_meta_elf, sectores_elf, suavizar_lateral, zonas_fp,
 )
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "gt4r" / "comun" / "tools"))
@@ -244,8 +246,15 @@ def color_borrado(datos):
     return [round(x * 128 / 255) for x in pc[base:base+3]]
 
 
-def _construir_skybox(datos, imagenes_dict, *, entrada=None):
+ESCALA_ESPEJO = 0.15  # cielo del retrovisor: 300 m -> 45 m
+
+
+def _construir_skybox(datos, imagenes_dict, *, entrada=None, factor=1.0):
     """Construye el GTM1 del skybox original de Enthusia (nodo 0 +0x20 de BG06) respetando (capa, orden).
+
+    `factor` escala la cúpula de 300 m. El retrovisor de GT4R (`RaceWorld::render_mirror`) recorta a 120 m, y a 60 m
+    a pantalla partida: el cielo de la ranura 24 tiene que caber dentro (`ESCALA_ESPEJO`; en GT4 mide 35-113 m) o
+    sale negro.
 
     Cierra el cenit y el faldón inferior sobre la envolvente de la capa base (funciona también en cúpulas
     multitextura o con alfa de vértice como 115, 121 y 132).
@@ -390,7 +399,13 @@ def _construir_skybox(datos, imagenes_dict, *, entrada=None):
         if vs_i and min(vs_i) >= -0.02 and max(vs_i) <= 1.02:
             clamps_sky[i] = 0x04
     aditivas = {k[2] for k, (dw8, _) in estados.items() if dw8 in ADITIVAS}
-    builder, mats = banco(((i, _variante_luminancia(imagenes_dict[i]) if i in aditivas else imagenes_dict[i])
+    for k, (dw8, _) in estados.items():
+        if dw8 in ADITIVAS:
+            grupos[k][0] = [tuple(_vertice_aditivo(v) for v in tri) for tri in grupos[k][0]]
+    if factor != 1.0:
+        for grupo in grupos.values():
+            grupo[0] = [tuple((v[0] * factor, v[1] * factor, v[2] * factor, *v[3:]) for v in tri) for tri in grupo[0]]
+    builder, mats = banco(((i, _variante_aditiva(imagenes_dict[i]) if i in aditivas else imagenes_dict[i])
                            for i in ids), clamps=clamps_sky if clamps_sky else None,
                           tccs={i: 1 for i in aditivas} or None)
     programa = []
@@ -436,6 +451,27 @@ def _variante_luminancia(im):
     alfa = np.array(im.getchannel("A"), dtype=np.uint16)
     out.putalpha(Image.fromarray((lum * alfa // 255).astype(np.uint8)))
     return out
+
+
+def _variante_aditiva(im):
+    """Textura para sumar con mezcla normal: Cs·As + Cd ≈ C'·A' + Cd·(1 - A'), con A' = máximo de RGB y C' = Cs / A'.
+
+    Va con `_vertice_aditivo`, que hace lo mismo con el color de vértice. Con la luminancia solo en la textura, una
+    capa tenue (126: gs307 y gs099, color de vértice 3-26 de 128) tapaba el cielo con gris oscuro en vez de aclararlo.
+    """
+    px = np.array(im.convert("RGBA"), dtype=np.float32)
+    maximo = px[..., :3].max(-1)
+    px[..., :3] *= (255.0 / np.maximum(maximo, 1.0))[..., None]
+    px[..., 3] *= maximo / 255.0
+    return Image.fromarray(np.clip(px + 0.5, 0, 255).astype(np.uint8), "RGBA")
+
+
+def _vertice_aditivo(v):
+    """Pasa el brillo del color de vértice a su alfa (128 = 1,0); ver `_variante_aditiva`."""
+    m = min(128, max(v[5:8]))
+    if m <= 0:
+        return (*v[:8], 0)
+    return (*v[:5], *(min(255, round(c * 128 / m)) for c in v[5:8]), round(v[8] * m / 128))
 
 
 RESTA = (0x42, 0x52)  # ALPHA Cd - Cs*As / Cd - Cs*Ad
@@ -536,7 +572,7 @@ def _cielo_reflejado(paquetes, crudas):
     return builder.build()
 
 
-def _reflejo_mojado(imagenes, clamps, clut_anims, tccs, nodos, eje_m, eje_kd):
+def _reflejo_mojado(imagenes, clamps, clut_anims, tccs, nodos, eje_m, eje_kd, visibles):
     """Ranuras 9 (escenario espejado bajo la calzada) y 13 (máscara de la calzada), como Marco Strada.
 
     El peso de la máscara es el alfa de destino que deja Enthusia: el de la textura del pavimento TEST 0x250000."""
@@ -567,13 +603,15 @@ def _reflejo_mojado(imagenes, clamps, clut_anims, tccs, nodos, eje_m, eje_kd):
                         espejo[fase][celda][clave].append([(v[0], 2*y - v[1], *v[2:]) for v, y in zip(tri, ys)])
     mundo = _construir_escena(*banco(imagenes.items(), clamps=clamps, clut_anims=clut_anims, tccs=tccs), espejo)
     blanco = banco([(0, Image.new("RGBA", (8, 8), "white"))])
-    return {9: mdls(mundo), 13: mdls(construir(*blanco, mascara, mascara=True))}
+    # 10 y 14: sus listas de visibilidad.
+    return {9: mdls(mundo), 10: visibles.vls0([c for f in espejo for c, g in f.items() if g]),
+            13: mdls(construir(*blanco, mascara, mascara=True)), 14: visibles.vls0(list(mascara))}
 
 
-def escena(datos, *, entrada=113):
+def escena(datos, *, entrada=113, copos=0.):
     """Escenario BG06 (ranura 1) y skybox con el estado GS de cada material y las dos pasadas 0x202.
 
-    Los objetos móviles van aparte, al final de la ranura 1, que entonces es un MDLS con sus scripts."""
+    `copos`: densidad de la nieve que cae (copos/m³), o 0. Los objetos móviles van aparte, al final de la ranura 1, que entonces es un MDLS con sus scripts."""
     sky_rng, _ = rangos_bg06(datos)
     refl_rng = reflejo_bg06(datos)
     crudas = dict(texturas(datos))
@@ -581,7 +619,7 @@ def escena(datos, *, entrada=113):
     luminancias = {}
     animaciones = animaciones_material(datos)
     scrolls = scroll_uv(datos)
-    # Grupos por celda de 180 m y por (fase, clave_tex, estado GS, mezcla, entorno). Fases en el orden
+    # Grupos por nodo BG06 (cada uno con su visibilidad: ver visibilidad.py) y por (fase, clave_tex, estado GS, mezcla, entorno). Fases en el orden
     # de dibujo de GT4R: 0 bases opacas (escriben el alfa del framebuffer: máscara de reflejo de la
     # calzada y las ventanas), 1 reflejos de entorno ponderados por ese alfa (ALPHA 0x58), 2 mezclas
     # (0x44 y otras) y 3 aditivas 0x48, que GT4R mezcla como normales (alfa = luminancia).
@@ -601,10 +639,15 @@ def escena(datos, *, entrada=113):
     eje_t /= np.linalg.norm(eje_t, axis=1)[:, None]
     eje_kd = cKDTree(eje_p)
     paquetes_bg = list(con_pasadas(datos))
-    ocultos += _variantes_objeto(pc_bg, paquetes_bg, eje_m, eje_kd)
-    ocultos += _duplicados_lejanos(pc_bg, paquetes_bg, eje_m, ocultos)
+    _, largo_eje, cerrado, *_ = eje(datos)
+    visibles = Visibilidad(datos, entrada, eje_m, largo_eje, cerrado)
     mojada = _calzada_mojada(paquetes_bg, crudas, eje_m, eje_kd)
     cielo_bajo = []
+    vertices_scroll = Counter()
+    for _, vertices, _, pasadas in paquetes_bg:
+        if pasadas and pasadas[0][1]["capa"] & 1:
+            vertices_scroll[pasadas[-1][1]["indice"]] += len(vertices)
+    pantallas = {}  # (material, nodo BG06) -> móvil con las UV en dos fotogramas clave
     for offset, vertices, normales, pasadas in paquetes_bg:
         if not vertices or _en_rango(offset, sky_rng) or _en_rango(offset, refl_rng):
             continue
@@ -625,6 +668,7 @@ def escena(datos, *, entrada=113):
         # transversal al eje y con la base sin fundir. Al congelarla se ve
         # un triángulo luminoso sobre la calzada. Conservar focos y halos.
         info_fx = pasadas[-1][1]
+        nodo_bg = visibles.nodo(offset)
         movil = next((m for m in animados if m.contiene(offset)), None)
         if info_fx["dw8"] == 0x48 and info_fx["vu_mode"] == 9:
             xyz = np.asarray([v[1] for v in vertices])
@@ -685,11 +729,20 @@ def escena(datos, *, entrada=113):
                 ate = dw10 & 1
                 atst = (dw10 >> 1) & 7
                 usar_dilatada = bool(tcc and ate and atst in (5, 6) and dw8 in (0x00, 0x44))
-                if es_env:
+                if es_env and dw8 == 0:
+                    # Cristal de las 0x202 invertidas: entorno opaco que escribe Z; la fachada 0x44 se mezcla encima.
+                    fase, mezcla, estado = 0, False, estado_gs(0x44, dw10)
+                    modo_tex = 0
+                elif es_env:
                     # 0x58 (Cs*Ad + Cd) y 0x54 ((Cs-Cd)*Ad + Cd): GT4R suma por el alfa del framebuffer
                     # (DestAlphaAdd); 0x54 se aproxima igual (cristales de las ventanas).
                     fase, mezcla, estado = 1, True, estado_gs(0x58, dw10)
                     modo_tex = 0
+                    if info.get("pasada") is None and info["base"]["dw8"] == 0:
+                        # Sobre su base opaca, en el mismo nodo: GT4R solo separa en profundidad las capas
+                        # coplanares de un mismo nodo (mark_coplanar_overlays). En otro, el reflejo de la calzada
+                        # se perdía en celdas enteras y el asfalto cambiaba de claro a oscuro de golpe (129).
+                        fase = 0
                 elif dw8 == 0x48:
                     # Destellos superpuestos de la Géode: la mezcla normal oscurece
                     # la fachada al repetir los halos de baja intensidad.
@@ -715,12 +768,17 @@ def escena(datos, *, entrada=113):
                 indice = info.get("indice")
                 tipo, reg = animaciones.get(indice, (0, None))
                 scroll = scrolls.get(indice)
+                de_pantalla = (scroll and tipo == 2 and movil is None and copias is None and len(pasadas) == 1
+                               and moviles.es_pantalla(crudas[tex], info, *scroll, vertices_scroll[indice]))
+                if de_pantalla and dw8 == 0x48:
+                    # Los modelos animados sí admiten la suma Cs·As + Cd.
+                    fase, mezcla, estado, modo_tex, tcc = 3, True, estado_gs(0x48, dw10), 0, info["tcc"]
                 # El alfa que aportaba la VU pasa a la paleta incluso en texturas RGB.
                 alfa_pulso = tipo in (1, 9) and not tcc
                 if alfa_pulso:
                     tcc = 1
                 clave_tex = (tex, tcc, modo_tex, clamp_val)
-                if scroll:
+                if scroll and not de_pantalla:
                     clave_tex = (*clave_tex, ("uv", *scroll, reg if tipo == 3 else None))
                 elif tipo in (1, 4, 9):
                     clave_tex = (*clave_tex, ("anim", reg, alfa_pulso))
@@ -740,7 +798,9 @@ def escena(datos, *, entrada=113):
                     clamps_usados[clave_tex] = clamp_val
                     tccs_usados[clave_tex] = tcc
                     im = imagenes_usadas[clave_tex]
-                    if scroll:
+                    if de_pantalla:
+                        pass
+                    elif scroll:
                         uv = _clut_scroll_uv(im, *scroll)
                         clut_usados[clave_tex] = _clut_pulso(im, reg, uv) if tipo == 3 else uv
                     elif tipo in (1, 4, 9):
@@ -779,17 +839,26 @@ def escena(datos, *, entrada=113):
                         if (tex == 540 and 0x282008 <= offset <= 0x282EB4
                                 and min(a0[1], b0[1], c0[1]) > 4.2):
                             continue
-                    celda = tuple(math.floor((a0[k2]+b0[k2]+c0[k2])/180) for k2 in (0, 2))
                     # Una transición de terreno (RGB, alfa por vértice) necesita un fondo
                     # opaco antes de dibujar el borde semitransparente. Si se ordena
                     # por textura, el borde escribe Z y deja ver el cielo (Mystic Caveway).
                     opaco = (dw8 == 0x44 and not tcc and dw10 == 0x5360B
                              and min(a0[8], b0[8], c0[8]) >= 128)
                     f = 0 if opaco else fase
-                    grupo = nodos[f][celda] if movil is None else movil.fases[f]
+                    if de_pantalla:
+                        if (indice, nodo_bg) not in pantallas:
+                            pantallas[indice, nodo_bg] = moviles.pantalla(*scroll, nodo_bg)
+                        grupo = pantallas[indice, nodo_bg].fases[f]
+                    else:
+                        grupo = nodos[f][nodo_bg] if movil is None else movil.fases[f]
                     grupo.setdefault((clave_tex, estado, mezcla and not opaco, es_env), []).append((a0, b0, c0))
-    animados = [m for m in animados if any(m.fases)]
+    animados = [m for m in animados if any(m.fases)] + list(pantallas.values())
     moviles.separar_atlas(animados, animaciones, imagenes_usadas, clamps_usados, tccs_usados)
+    if copos:
+        _, largo, _, _ = eje(datos)
+        imagenes_usadas[nevada.CLAVE], clamps_usados[nevada.CLAVE], tccs_usados[nevada.CLAVE] = nevada.textura(), 5, 1
+        animados += nevada.moviles_nieve(eje_m, largo, [(a, b) for a, b, t in zonas_fp(datos) if t == 210],
+                                         estado_gs(0x44, 0x53001), densidad=copos)
     builder, materiales = banco(
         imagenes_usadas.items(),
         clamps=clamps_usados,
@@ -798,27 +867,36 @@ def escena(datos, *, entrada=113):
     )
     mojado = {}
     if mojada:
-        mojado = _reflejo_mojado(imagenes_usadas, clamps_usados, clut_usados, tccs_usados, nodos, eje_m, eje_kd)
+        mojado = _reflejo_mojado(imagenes_usadas, clamps_usados, clut_usados, tccs_usados, nodos, eje_m, eje_kd, visibles)
         if cielo_bajo:
             from marco_strada import mdls
             mojado[50] = mdls(_cielo_reflejado(cielo_bajo, crudas))
+    if animados:
+        moviles.reflejos_de_mdls(nodos)
     mundo = _construir_escena(builder, materiales, nodos, animados)
     if animados:
         mundo = moviles.envolver(mundo, animados)
-    return (mundo, _construir_skybox(datos, crudas, entrada=entrada),
+    # Ranuras 2 (carrera), 3 (retrovisor), 4 (dos jugadores) y 8 (fotos).
+    lista = visibles.vls0([c for f in nodos for c, g in f.items() if g] + [m.nodo for m in animados])
+    mojado |= {k: lista for k in (2, 3, 4, 8)}
+    cielos = [_construir_skybox(datos, crudas, entrada=entrada, factor=f) for f in (1.0, ESCALA_ESPEJO)]
+    return (mundo, cielos,
             _construir_reflejo(datos, crudas), mojado)
 
 
 def _construir_escena(builder, materiales, nodos, animados=()):
     """Un nodo por celda y fase; cada grupo lleva su estado GS (ALPHA, TEST) delante de sus chunks.
     Los móviles llevan un nodo cada uno, con todas sus fases detrás de la orden que los traslada."""
-    def ordenes(grupos):
+    def ordenes(grupos, uv=()):
         programa = []
         for (tex, estado, mezcla, es_env), tris in grupos:
             juego, indice = materiales[tex]
             if es_env:
-                paquetes = [(G.vif_packet([x[:9] for x in v], s, blend=True, normals=[x[9:12] for x in v], env=True),
+                paquetes = [(G.vif_packet([x[:9] for x in v], s, blend=mezcla, normals=[x[9:12] for x in v], env=True),
                              indice, len(v), len(s)) for v, s in G.triangles_to_packets(tris)]
+            elif uv:
+                paquetes = [(G.vif_packet(v, s, blend=mezcla, uv2=[(x[3] + uv[1], x[4] + uv[2]) for x in v]),
+                             indice, len(v), len(s)) for v, s in G.triangles_to_packets(tris, 10)]
             else:
                 paquetes = [(G.vif_packet(v, s, blend=mezcla), indice, len(v), len(s))
                             for v, s in G.triangles_to_packets(tris)]
@@ -833,7 +911,8 @@ def _construir_escena(builder, materiales, nodos, animados=()):
         return (*centro, np.linalg.norm(puntos - centro, axis=1).max())
 
     def ordenar(nodo):
-        return sorted(nodo.items(), key=lambda kv: kv[0][:2])
+        # Los reflejos, detrás de las bases opacas: se ponderan con el alfa que estas escriben.
+        return sorted(nodo.items(), key=lambda kv: (kv[0][3], *kv[0][:2]))
 
     for fase in nodos:
         for nodo in fase.values():
@@ -842,9 +921,12 @@ def _construir_escena(builder, materiales, nodos, animados=()):
                 builder.add_node(esfera(grupos), ordenes(grupos))
     for k, movil in enumerate(animados):
         grupos = [g for nodo in movil.fases for g in ordenar(nodo)]
-        fijas, *celdas = [ordenes([g for g in grupos if moviles.celda_de(g[0][0]) == c])
+        fijas, *celdas = [ordenes([g for g in grupos if moviles.celda_de(g[0][0]) == c], movil.uv)
                           for c in (None, *range(movil.celdas))]
-        builder.add_node(esfera(grupos), [moviles.programa(k, fijas, celdas)])
+        *centro, radio = esfera(grupos)
+        if movil.giro:
+            radio += 2 * math.dist(centro, movil.lugar)
+        builder.add_node((*centro, radio + movil.margen), [moviles.programa(k, movil, fijas, celdas)])
     return builder.build()
 
 
@@ -998,208 +1080,10 @@ def _bloques_objetos(pc, ids):
     return rangos
 
 
-def _ventana_s(pc, i):
-    """Ventana [a, d] en metros de vuelta de un objeto BG06 que se muestra según la posición de la cámara
-    sobre el trazado (flags +0x50 del bloque de parámetros: 0x10000 en +0xA0, 0x200000 en +0xE0; cargador
-    SLUS 0x25f250), o None si su visibilidad no depende de s."""
-    bg = struct.unpack_from("<I", pc, 4)[0]
-    f0 = struct.unpack_from("<H", pc, bg + 0x18)[0]
-    p = struct.unpack_from("<I", pc, 0x10)[0] + 0x100*(i - f0)
-    fl = struct.unpack_from("<I", pc, p + 0x50)[0]
-    if fl & 0x10000:
-        a, _b, _c, d = struct.unpack_from("<4f", pc, p + 0xA0)
-    elif fl & (0x200 | 0x100000 | 0x80000):
-        return None
-    elif fl & 0x200000:
-        a, _b, _c, d = struct.unpack_from("<4f", pc, p + 0xE0)
-    else:
-        return None
-    a = max(a, 0.)
-    return (a, max(a, d)) if d > a else None
-
-
-def _variantes_objeto(pc, paquetes_bg, eje_m, eje_kd):
-    """Rangos de geometría de las variantes de objeto BG06 que Enthusia no muestra a la vez.
-
-    Muchos objetos (edificios, telones, gradas) vienen en dos o más copias en el mismo sitio, cada una con
-    una ventana de s contigua a la siguiente (p. ej. 117: nodos 247 [330, 365] y 257 [365, 570]; 214
-    [2725, 3555 = 492 de la vuelta siguiente] y 234 [491, 720]). El juego dibuja la que corresponde al tramo
-    de la cámara; GT4R no puede cambiarlas y pintaba todas, superpuestas: z-fighting y parpadeos negros.
-    Se agrupan las que tienen ventanas encadenadas (fin de una = inicio de otra, módulo la vuelta) y cajas
-    que se solapan, y se conserva la variante cuya ventana contiene el punto del eje más cercano a ella
-    (la que se ve al pasar al lado); si ninguna lo contiene, la de ventana más larga. Así caen también los
-    telones lejanos encadenados (117: nodo 308, manzana de 37 m de alto con ventana [735, 1400] que se veía
-    como un bloque gris junto a la cúpula en s = 480)."""
-    bg, fin = struct.unpack_from("<II", pc, 4)
-    n_nodos = struct.unpack_from("<H", pc, bg + 16)[0]
-    f0, n_obj = struct.unpack_from("<HH", pc, bg + 0x18)
-    largo = float(eje_m[-1, 0])
-    nodos = [(i, *struct.unpack_from("<I4xI", pc, bg + 0x100*i + 0x20)) for i in range(n_nodos)]
-    inicios = sorted({bg + o for _i, oa, ob in nodos for o in (oa, ob) if o}) + [fin]
-    siguiente = dict(zip(inicios, inicios[1:]))
-    rangos, ventanas = {}, {}
-    for i, oa, ob in nodos:
-        if not f0 <= i < f0 + n_obj or struct.unpack_from("<I", pc, bg + 0x100*i + 0x3C)[0] != 0xFFB8:
-            continue
-        v = _ventana_s(pc, i)
-        if v is not None:
-            ventanas[i] = v
-            rangos[i] = [(bg + o, siguiente[bg + o]) for o in (oa, ob) if o]
-    if not ventanas:
-        return []
-    cajas = {}
-    for offset, vertices, _n, pasadas in paquetes_bg:
-        if not vertices or not pasadas or (pasadas[0][1]["capa"] & 1) == 0:
-            continue
-        for i, rr in rangos.items():
-            if any(a <= offset < b for a, b in rr):
-                xyz = np.array([q[1] for q in vertices])
-                lo, hi = cajas.get(i, (xyz.min(0), xyz.max(0)))
-                cajas[i] = (np.minimum(lo, xyz.min(0)), np.maximum(hi, xyz.max(0)))
-                break
-    ids = sorted(cajas)
-    padre = {i: i for i in ids}
-
-    def raiz(i):
-        while padre[i] != i:
-            i = padre[i]
-        return i
-
-    def contigua(x, y):
-        dif = (ventanas[x][1] - ventanas[y][0]) % largo
-        return min(dif, largo - dif) < 3.
-
-    for k, x in enumerate(ids):
-        for y in ids[k+1:]:
-            if not (contigua(x, y) or contigua(y, x)):
-                continue
-            lo = np.maximum(cajas[x][0], cajas[y][0])
-            hi = np.minimum(cajas[x][1], cajas[y][1])
-            vol = lambda c: np.prod(np.maximum(c[1] - c[0], .5))
-            if (hi > lo).all() and np.prod(np.maximum(hi - lo, .5)) >= .9*min(vol(cajas[x]), vol(cajas[y])):
-                padre[raiz(x)] = raiz(y)
-    grupos = defaultdict(list)
-    for i in ids:
-        grupos[raiz(i)].append(i)
-    fuera = []
-    for miembros in grupos.values():
-        if len(miembros) < 2:
-            continue
-        def contiene(i):
-            # Tramo del eje más cercano a esta variante: la que Enthusia muestra al pasar junto a ella.
-            centro = (cajas[i][0] + cajas[i][1]) / 2
-            s = float(eje_m[eje_kd.query([centro[0], centro[2]])[1], 0])
-            a, d = ventanas[i]
-            return any(a <= s + k*largo <= d for k in (-1, 0, 1, 2))
-
-        elegido = max(miembros, key=lambda i: (contiene(i), ventanas[i][1] - ventanas[i][0]))
-        fuera += [r for i in miembros if i != elegido for r in rangos[i]]
-    return fuera
-
-
-def _triangulos(vertices):
-    """Triángulos de una tira BG06 (el bit 0x8000 reinicia la tira), como en escena()."""
-    tris, tira = [], []
-    for flag, xyz, _uv, _c in vertices:
-        tira.append(xyz)
-        if not flag & 0x8000 and len(tira) >= 3:
-            tris.append(tira[-3:])
-    return tris
-
-
-def _duplicados_lejanos(pc, paquetes_bg, eje_m, ocultos=(), tolerancia=3.5):
-    """Paquetes de un objeto BG06 con ventana de s que rehacen, más bastos, la geometría de otro objeto
-    con ventana solapada, que Enthusia dibuja en su lugar al pasar junto a ella.
-
-    Un objeto puede traer la versión lejana de una zona que se ve desde otro tramo (117: el objeto 0x135,
-    ventana [2100, 2700], rehace el puente y la rampa de s 1850-1950, con valla gs191 y paneles gs261-263 en
-    vez de gs196-198, para verlos desde la calzada inferior; la versión cercana es 0x1F5, [1700, 2220]). Sus
-    ventanas se solapan en vez de encadenarse, así que _variantes_objeto() no las agrupa, y GT4R pintaba las
-    dos: la valla salía partida, con tramos verticales desplazados 1-3 m y paneles fantasma (volcado GS de
-    PCSX2 en s = 1860: 0x135 no se dibuja y 0x1F5 coincide al píxel). Para cada par de objetos con ventanas
-    solapadas se toman los paquetes de uno con el 90 % de sus vértices a menos de `tolerancia` m de la
-    superficie del otro (cualquier textura); si el tramo del eje más cercano a esos paquetes (en 3D, para
-    separar calzadas superpuestas) cae en la ventana del otro y no en la suya, se quitan."""
-    bg, fin = struct.unpack_from("<II", pc, 4)
-    n_nodos = struct.unpack_from("<H", pc, bg + 16)[0]
-    f0, n_obj = struct.unpack_from("<HH", pc, bg + 0x18)
-    largo = float(eje_m[-1, 0])
-    nodos = [(i, *struct.unpack_from("<I4xI", pc, bg + 0x100*i + 0x20)) for i in range(n_nodos)]
-    inicios = sorted({bg + o for _i, oa, ob in nodos for o in (oa, ob) if o}) + [fin]
-    siguiente = dict(zip(inicios, inicios[1:]))
-    rangos, ventanas = [], {}
-    for i, oa, ob in nodos:
-        if not f0 <= i < f0 + n_obj or struct.unpack_from("<I", pc, bg + 0x100*i + 0x3C)[0] != 0xFFB8:
-            continue
-        v = _ventana_s(pc, i)
-        if v is not None:
-            ventanas[i] = v
-            rangos += [(bg + o, siguiente[bg + o], i) for o in (oa, ob) if o]
-    if len(ventanas) < 2:
-        return []
-    rangos.sort()
-    inicios_r = [a for a, _b, _i in rangos]
-    # Superficie muestreada (baricéntricas 5x5) y vértices de cada paquete visible, por objeto.
-    bary = np.array([(a/4, b/4) for a in range(5) for b in range(5 - a)])
-    muestras, paquetes = defaultdict(list), defaultdict(list)
-    for offset, vertices, _n, pasadas in paquetes_bg:
-        if not vertices or not pasadas or (pasadas[0][1]["capa"] & 1) == 0:
-            continue
-        if any(a <= offset < b for a, b in ocultos):
-            continue
-        k = np.searchsorted(inicios_r, offset, side="right") - 1
-        if k < 0 or offset >= rangos[k][1]:
-            continue
-        i = rangos[k][2]
-        tris = np.array(_triangulos(vertices))
-        if not len(tris):
-            continue
-        a, b, c = tris[:, 0], tris[:, 1], tris[:, 2]
-        muestras[i].append((a[:, None] + bary[None, :, :1]*(b - a)[:, None]
-                            + bary[None, :, 1:]*(c - a)[:, None]).reshape(-1, 3))
-        paquetes[i].append((offset, np.array([q[1] for q in vertices])))
-    ids = sorted(muestras)
-    superficie = {i: np.vstack(muestras[i]) for i in ids}
-    cajas = {i: (superficie[i].min(0) - tolerancia, superficie[i].max(0) + tolerancia) for i in ids}
-    arboles = {}
-    eje3 = cKDTree(eje_m[:, [1, 5, 2]])
-
-    def contiene(i, s):
-        a, d = ventanas[i]
-        return any(a <= s + k*largo <= d for k in (-1, 0, 1, 2))
-
-    def solapan(i, j):
-        (a, b), (c, d) = ventanas[i], ventanas[j]
-        return any(a < d + k*largo and c + k*largo < b for k in (-1, 0, 1))
-
-    fuera = []
-    for i in ids:
-        for j in ids:
-            if i == j or not solapan(i, j):
-                continue
-            if not ((cajas[i][0] < cajas[j][1]).all() and (cajas[j][0] < cajas[i][1]).all()):
-                continue
-            if j not in arboles:
-                arboles[j] = cKDTree(superficie[j])
-            # Lo que queda bajo la calzada (tablero y vigas del puente) solo se ve desde abajo, desde el
-            # tramo en que Enthusia dibuja este objeto: se conserva (sin él, el intradós quedaba con huecos).
-            dup = [(o, xyz) for o, xyz in paquetes[i]
-                   if (arboles[j].query(xyz)[0] < tolerancia).mean() >= .9
-                   and np.median(xyz[:, 1] - eje_m[eje3.query(xyz)[1], 5]) > 0]
-            if not dup:
-                continue
-            s = float(np.median([eje_m[eje3.query(xyz.mean(0))[1], 0] for _o, xyz in dup]))
-            if contiene(j, s) and not contiene(i, s):
-                fuera += [(o, o + 1) for o, _xyz in dup]
-    return sorted(set(fuera))
-
 # Objetos BG06 que Enthusia no dibuja en carrera aunque su ventana de proximidad (flag 0x100000, 0-60 m)
 # lo permitiría: tres bloques grises de 20 x 2 x 4,6 m que cruzan la recta final de la 117 (s = 2555, 2609 y
 # 2721 m). Comprobado con volcados GS de PCSX2 sobre el paso de cebra (2026-12-21). Sin regla general.
-OBJETOS_OCULTOS = {117: {0x162, 0x164, 0x168,
-                         # Telones lejanos de árboles y edificios con ventana +0xE0
-                         # fuera del tramo en que su geometría invade la recta de meta.
-                         0x238, 0x239, 0x23C}}
+OBJETOS_OCULTOS = {117: {0x162, 0x164, 0x168}}
 
 
 def _pivote_halo(pc, offset, n):
@@ -1232,7 +1116,7 @@ MAX_FILAS_RNW4 = 2000
 
 
 def carretera(datos, *, invertir_filas=False, sectores=None, salida_meta=None, galeria=False, entrada=None,
-              tierra=False, superficie=None, cuenta_superficies=None, cuenta_materiales=None):
+              tierra=False, superficie=None, cuenta_superficies=None, cuenta_materiales=None, pianos=None):
     """RNW4, IA y mapa. Con el eje abierto (Dragon Range) la carretera es punto a punto: `salida_meta` da la línea
     de salida y la meta (m) del ELF, que van a la cabecera RNW4 (+0x18, +0x1C)."""
     muestras, largo, cerrado, error = eje(datos)
@@ -1291,6 +1175,7 @@ def carretera(datos, *, invertir_filas=False, sectores=None, salida_meta=None, g
             interior = max((min(s - a, b - s) for a, b in tuneles), default=0)
             return original(s) * (1 - .45 * min(1, max(0, interior / 5)))
 
+    rm["largo_rm"], rm["abierto"] = largo, abierto
     luz = _luz_cubierta(luz, tuneles, rm)
     cortes = list(sectores) if sectores else [largo / 3.0, 2.0 * largo / 3.0]
     perfiles = list(laterales(datos, dist))
@@ -1298,6 +1183,7 @@ def carretera(datos, *, invertir_filas=False, sectores=None, salida_meta=None, g
         for i, (x, y, z) in enumerate(centros):
             centros[i, 1] = _paso_inferior_sena(x, y, z)
     mapa_p = p
+    desplazamiento = np.zeros(len(dist))
     if any(not fila[0][0] < 0 < fila[-1][0] for fila in perfiles):
         # CSL puede medir ambos muros desde fuera de la carretera (Sena).
         # Trasladar solo la referencia de RNW4 y el mapa. RL y POS ya están
@@ -1307,10 +1193,11 @@ def carretera(datos, *, invertir_filas=False, sectores=None, salida_meta=None, g
         perfiles = [[(x - delta, y) for x, y in fila]
                     for fila, delta in zip(perfiles, desplazamiento)]
         mapa_p = p + q * np.interp(s, dist, desplazamiento)[:, None]
+    anchos = None if pianos is None else _anchos_piano(pianos, dist, desplazamiento, perfiles)
     road = carretera_gt4.carretera(largo, centros, normales, dist, slots, perfiles,
                                    sectores=cortes, luz_s=luz,
                                    tuneles=tuneles, abierto=abierto, tierra=tierra, superficie=superficie,
-                                   cuenta_superficies=cuenta_superficies, cuenta_materiales=cuenta_materiales,
+                                   pianos=anchos, obstaculos=obstaculos(datos), cuenta_superficies=cuenta_superficies, cuenta_materiales=cuenta_materiales,
                                    salida=salida_meta[0] if abierto else 0.0, meta=salida_meta[1] if abierto else 0.0)
     lineas = lineas_ia(datos, wps, s, n, largo)
     lineas_fijas = [
@@ -1331,6 +1218,8 @@ def _luz_cubierta(luz, tuneles, rm, rampa=6.0):
     sale del ambiente (id 9-11) y el tinte (id 17-19) de RM frente a los de cielo abierto (el
     percentil 90 de la vuelta). Fuera se conserva `luz` (id 13). Rampa de `rampa` m en cada boca.
     """
+    if "sol_s" in rm:
+        return _luz_rm(rm, luz)
     if not tuneles:
         return luz
     amb, tin = rm.get("ambiente_s"), rm.get("tinte_s")
@@ -1356,12 +1245,56 @@ def _luz_cubierta(luz, tuneles, rm, rampa=6.0):
     return f
 
 
+def _luz_rm(rm, luz=None, ventana=20.0):
+    """(sol, cielo) por tramo para RNW4 con las curvas de luz del coche de RM, dentro y fuera de los túneles.
+
+    El sol es la opacidad de su sombra (id 20: 0 bajo túneles, puentes y edificios) y el cielo, la luz principal del
+    coche (id 9-11) por su tinte (id 17-19), frente a los tramos al sol (percentil 90), sin pasar de `luz` (id 13). Sin
+    el tinte, el coche salía pálido en cuevas y sombras (116, 130). Así el coche no vuelve a pleno sol en los huecos
+    entre túneles que Enthusia deja a la sombra (128, de 2432 m a la meta). Media móvil de `ventana` m.
+    """
+    sol, amb = rm["sol_s"], rm.get("ambiente_s")
+    paso = np.arange(0.0, rm["largo_rm"], 2.0)
+    maximo = max(map(sol, paso)) or 1.0
+    ref = float(np.percentile([sum(amb(s)) for s in paso], 90)) or 1.0 if amb else 1.0
+    tin = rm.get("tinte_s")
+    ref_tin = float(np.percentile([sum(tin(s)) for s in paso], 90)) or 1.0 if tin else 1.0
+    deltas = np.linspace(-ventana / 2, ventana / 2, 9)
+
+    def cielo(s):
+        b = min(1.0, sum(amb(s)) / ref) if amb else 1.0
+        b *= min(1.0, sum(tin(s)) / ref_tin) if tin else 1.0
+        return min(b, luz(s)) if luz else b
+
+    def f(s):
+        cerca = [min(max(s + d, 0.0), rm["largo_rm"]) if rm["abierto"] else (s + d) % rm["largo_rm"] for d in deltas]
+        a = sum(map(sol, cerca)) / len(cerca) / maximo
+        b = sum(map(cielo, cerca)) / len(cerca)
+        return min(1.0, a), b
+    return f
+
+
+def ambiente(datos):
+    """`ambiente_rm` con la noche y el sol decididos por el cielo.
+
+    id16 = 0 no significa noche: también lo llevan circuitos de día (127, 152 y 153), y la 123, nocturna, no.
+    El color de borrado sí los separa: 3-9 en 120, 123, 132, 135 y 154; 28 o más en el resto. Con el sol a menos
+    de 5° (Nordschleife, 2°) también se corre con las luces puestas. `niebla_sub2` conserva la regla de id16.
+    """
+    rm = dict(ambiente_rm(datos) or {})
+    rm["niebla_sub2"] = rm.get("es_noche", False)
+    sol = sol_cep(datos)
+    rm["es_noche"] = sum(color_borrado(datos)) / 3 < 18 or (sol is not None and sol[0] < 5)
+    rm["tiene_sol_directo"] = not rm["es_noche"] and "cielo_tinte" in rm
+    return rm
+
+
 def configurar_env(env, datos):
     """Ajusta Env0 a partir de CSLP/RM para día nublado, despejado o noche."""
-    rm = ambiente_rm(datos) or {}
+    rm = ambiente(datos)
     es_noche = rm.get("es_noche", False)
     tiene_sol = rm.get("tiene_sol_directo", False)
-    fog_rgb = rm.get("niebla_rgb_s2") if es_noche and "niebla_rgb_s2" in rm else rm.get(
+    fog_rgb = rm.get("niebla_rgb_s2") if rm["niebla_sub2"] and "niebla_rgb_s2" in rm else rm.get(
         "niebla_rgb", (165 / 255.0, 170 / 255.0, 188 / 255.0)
     )
     flags = struct.unpack_from("<I", env, 0x10)[0]
@@ -1459,6 +1392,7 @@ def _luz_diurna_coches(env, soleado, sol=None):
     # (-sin az·cos e, sin e, cos az·cos e) con e = +0x9DC y az = +0x9E0; si no, quedaba el de la plantilla.
     struct.pack_into("<2f", env, 0x9DC, math.degrees(math.asin(y)), math.degrees(math.atan2(-x, z)))
     # Luz y sombra al pasar de cielo abierto a zonas cubiertas (RNW4).
+    # +0xAB4 = 0: con 0,4, como Trial Mountain, el coche salía pálido en cuevas y sombras (116, 130).
     # +0xAB8 = 0: la sombra del sol depende solo de A (sol), sin quedar a medias en las zonas cubiertas.
     struct.pack_into("<8f", env, 0xAB0, 2. if soleado else 1.4, 0., 0., 0., .5, .3, .8, .7)
 
@@ -1467,10 +1401,10 @@ def _configurar_env_nublado(env, datos):
     configurar_env(env, datos)
 
 
-ASFALTO, TIERRA, NIEVE, AGARRE_ALTO, CALLE_LENTO, ADOQUIN_MOJADO = 0, 1, 2, 3, 4, 5
+ASFALTO, TIERRA, NIEVE, AGARRE_ALTO, CALLE_LENTO, ADOQUIN_MOJADO, PIANO, CESPED, GRAVA = range(9)
 _ADOQUIN = {0x14, 0x15}  # adoquín de Wintertraum: mojado, las ruedas levantan agua en Enthusia
 NOMBRES_SUPERFICIE = ("asfalto", "tierra", "nieve")
-NOMBRES_CLASE = (*NOMBRES_SUPERFICIE, "agarre alto", "firme lento", "adoquín mojado")
+NOMBRES_CLASE = (*NOMBRES_SUPERFICIE, "agarre alto", "firme lento", "adoquín mojado", "piano", "césped", "grava")
 # Tierra con f2 < 0,05: 0x10 (83 %) va con 0x0e en 130 y 131; 0x0c (78 %) es la pista de Wild West Enduro (154)
 # y tiene el mismo agarre y traqueteo que 0x0d-0x0f.
 _TIERRA_EXTRA = {0x0C, 0x10}
@@ -1484,7 +1418,12 @@ _NIEVE_SUELTA = {0x16, 0x17}
 SECA_DE_MOJADA = {0x01: 0x00, 0x03: 0x02, 0x05: 0x04, 0x07: 0x06, 0x0A: 0x09, 0x0D: 0x0C, 0x19: 0x18, 0x1F: 0x1E}
 
 
-def clase_superficie(fila, indice):
+# En asfalto, por lo que se pisa (texturas bajo cada índice): piano rojo y blanco; hierba y arcenes de tierra;
+# grava de las escapatorias (f2 = 0,4 y 1).
+_POR_TIPO = {0x18: PIANO, **dict.fromkeys((0x09, 0x0C, 0x0D, 0x0E, 0x0F, 0x10), CESPED), 0x0B: GRAVA, 0x25: GRAVA}
+
+
+def clase_superficie(fila, indice, asfalto=False):
     """Clase de celda (carretera_gt4) de un índice de la tabla 0x39F948 con su fila (f0..f5, agarre relativo).
 
     Agarre ≥ 105 % -> agarre alto (material 9); 95-104 % -> asfalto (0); 85-94 % -> material 1 (90 %); por debajo,
@@ -1493,6 +1432,8 @@ def clase_superficie(fila, indice):
     (rules_effects slide_kind: chirrido y salpicaduras de mojado) y ensucia el coche."""
     if indice < 0:  # fuera de las franjas del CSL
         return ASFALTO
+    if asfalto and indice in _POR_TIPO:
+        return _POR_TIPO[indice]
     agarre, f2 = fila[6], fila[2]
     if indice in _ADOQUIN:
         return ADOQUIN_MOJADO
@@ -1628,19 +1569,58 @@ def humo_superficies(env, cuenta):
         env[0x4D0 + 0x44*c:0x4D0 + 0x44*(c+1)] = rec
 
 
+def _circuito_suelto(datos, csl, tabla):
+    """Calzada de tierra o nieve: al menos el 15 % del eje (130, 131, 154 y Wintertraum; los de asfalto, nada)."""
+    m = np.asarray(eje(datos)[0])
+    clases = [clase_superficie(tabla[i] if i >= 0 else None, i) for i in csl(m[:, [1, 5, 2]])]
+    return bool(np.isin(clases, (TIERRA, NIEVE)).mean() >= .15)
+
+
+def _anchos_piano(csl, dist, desplazamiento, perfiles):
+    """(izquierdo, derecho) m de piano por fuera de cada borde de la pista (0 sin piano), para que la carretera
+    ponga ahí una columna de celdas: con el margen en tercios iguales, un piano de 0,7 m no cae en ningún centro."""
+    pasos = np.arange(.05, 4.0, .1)
+    anchos = []
+    for s, delta, perfil in zip(dist, desplazamiento, perfiles):
+        x = np.array(perfil)[:, 0]
+        fila = []
+        for lado, borde in ((-1, x[x < 0].max()), (1, x[x > 0].min())):
+            piano = [SECA_DE_MOJADA.get(i, i) == 0x18 for i in (csl.csl(s, -(borde + lado*d + delta)) for d in pasos)]
+            ini = next((k for k in range(5) if piano[k]), None)  # pegado al borde
+            if ini is None:
+                fila.append(0.)
+                continue
+            fin = next((k for k in range(ini, len(piano)) if not piano[k]), len(piano))
+            fila.append(float(pasos[fin-1] + .05))
+        anchos.append(fila)
+    return anchos
+
+
+def _circuito_nevado(datos):
+    """Nieve suelta en al menos el 40 % del eje, según las franjas del CSL."""
+    csl = SuperficiesCSL(datos)
+    if csl.csl.vacio:
+        return False
+    m = np.asarray(eje(datos)[0])
+    return bool(np.isin(csl(m[:, [1, 5, 2]]), list(_NIEVE_SUELTA)).mean() >= .4)
+
+
 def generar(iso, plantilla, destino, *, entrada=113, etiqueta="enth_autumn_hill",
-            nombre="Autumn Hill", indice_elf=1, superficie="auto"):
+            nombre="Autumn Hill", indice_elf=1, superficie="auto", copos=None):
     if destino.exists():
         raise FileExistsError(destino)
     datos = Enthusia(iso).read(entrada)
     # auto: superficie por celda de RNW4 según las franjas del CSL (la que lee el juego para cada rueda), o, si el
     # circuito no las trae, según las texturas de la escena (Superficies); asfalto, tierra o nieve: todo el circuito.
     indices = {}  # celdas por índice de Enthusia (antes de limpiarlas)
+    pianos = None  # las franjas del CSL, en los circuitos de asfalto: pianos, césped y grava propios
     if superficie == "auto":
         _csl = SuperficiesCSL(datos)
         if not _csl.csl.vacio:
             from trazados import tabla_superficies_elf
             tabla = tabla_superficies_elf(iso)
+            asfalto = not _circuito_suelto(datos, _csl, tabla)
+            pianos = _csl if asfalto else None
 
             def por_celda(pts):
                 idx = _csl(pts)
@@ -1648,7 +1628,7 @@ def generar(iso, plantilla, destino, *, entrada=113, etiqueta="enth_autumn_hill"
                     indices[int(i)] = indices.get(int(i), 0) + 1
                 # Con lluvia, la clase es la de la superficie seca: el agarre mojado lo pone GT4R (road = wet).
                 idx = [SECA_DE_MOJADA.get(int(i), int(i)) for i in idx]
-                return np.array([clase_superficie(tabla[i] if i >= 0 else None, i) for i in idx], int)
+                return np.array([clase_superficie(tabla[i] if i >= 0 else None, i, asfalto) for i in idx], int)
         else:
             # Reserva por textura. La nieve detectada se queda en asfalto (agarre de Enthusia, ver clase_superficie).
             _sup = Superficies(datos)
@@ -1666,13 +1646,13 @@ def generar(iso, plantilla, destino, *, entrada=113, etiqueta="enth_autumn_hill"
     if env[:4] != b"Env0":
         raise ValueError("Falta Env0 en la plantilla")
     _configurar_env_nublado(env, datos)
-    rm_env = ambiente_rm(datos) or {}
+    rm_env = ambiente(datos)
     if not rm_env.get("es_noche", False):
         _luz_diurna_coches(env, soleado=rm_env.get("tiene_sol_directo", False), sol=sol_cep(datos))
-    mundo, skybox, reflejo, mojado = escena(datos, entrada=entrada)
-    if mundo[:4] == b"MDLS":
-        moviles.reflejos_como_gtm1(env)
-    if mojado:
+    if copos is None:
+        copos = nevada.DENSIDAD if _circuito_nevado(datos) else 0.
+    mundo, (skybox, cielo_espejo), reflejo, mojado = escena(datos, entrada=entrada, copos=copos)
+    if 9 in mojado:
         # Activar el reflejo (también de los coches) con el buffer de Marco Strada.
         struct.pack_into("<I", env, 0x10, struct.unpack_from("<I", env, 0x10)[0] | (1 << 16))
         struct.pack_into("<3I", env, 0xc24, 256, 128, 2)
@@ -1683,7 +1663,7 @@ def generar(iso, plantilla, destino, *, entrada=113, etiqueta="enth_autumn_hill"
     abierto = not eje(datos)[2]
     road, ai, ad, mapa = carretera(datos, sectores=cortes, salida_meta=salida_meta,
                                    galeria=entrada == 121, entrada=entrada, superficie=por_celda,
-                                   cuenta_superficies=cuenta, cuenta_materiales=materiales)
+                                   cuenta_superficies=cuenta, cuenta_materiales=materiales, pianos=pianos)
     total = cuenta.sum() or 1
     if indices:
         n_idx = sum(indices.values())
@@ -1695,6 +1675,9 @@ def generar(iso, plantilla, destino, *, entrada=113, etiqueta="enth_autumn_hill"
     suelta = TIERRA if cuenta[TIERRA] >= cuenta[NIEVE] else NIEVE
     clave = {TIERRA: "dirt", NIEVE: "snow"}[suelta] if cuenta[suelta] / total >= 0.4 else None
     humo_superficies(env, cuenta)
+    if cuenta[CESPED]:
+        # Al derrapar en la hierba no se levanta polvo marrón: clase de humo 1 (material 2) sin opacidad.
+        struct.pack_into("<f", env, 0x4D0 + 0x44 + 0x0C, 0.)
     if cuenta[ADOQUIN_MOJADO]:
         # Clase de humo 5 (agua); la mezcla general se queda como está para no cambiar el polvo de nieve.
         # Más opaca que en tsukuba_wet (0,07): allí la mezcla es aditiva y toda la pista salpica.
@@ -1711,7 +1694,7 @@ def generar(iso, plantilla, destino, *, entrada=113, etiqueta="enth_autumn_hill"
     slots.update(extras_circuito(datos))
     slots.update(mojado)
     if skybox is not None:
-        slots.update({21: skybox, 23: skybox, 24: skybox})
+        slots.update({21: skybox, 23: skybox, 24: cielo_espejo})
     if reflejo is not None:
         slots[23] = reflejo  # el cielo propio del reflejo de los coches
     crs = destino / f"files/crs/{etiqueta}"
@@ -1719,13 +1702,13 @@ def generar(iso, plantilla, destino, *, entrada=113, etiqueta="enth_autumn_hill"
     crs.write_bytes(carretera_gt4.circuito(slots))
     crs.with_suffix(".ad").write_bytes(ad)
     sec_txt = "/".join(f"{int(round(x))}" for x in cortes) if cortes else "auto"
-    rm = ambiente_rm(datos) or {}
-    ambiente = "nocturno" if rm.get("es_noche") else "soleado" if rm.get("tiene_sol_directo") else "nublado"
+    rm = ambiente(datos)
+    momento = "nocturno" if rm.get("es_noche") else "soleado" if rm.get("tiene_sol_directo") else "nublado"
     trazado = (f"punto a punto de {salida_meta[1] - salida_meta[0]:.0f} m (necesita la rama mod-course-point-to-point "
                f"del fork de GT4R para acabar en la meta), " if abierto else "")
     (destino / "mod.ini").write_text(
         f"[mod]\nname = {nombre} (Enthusia)\nversion = 0.9\n"
-        f"description = {nombre} (entrada {entrada}): {trazado}skybox propio y ambiente {ambiente}, parciales "
+        f"description = {nombre} (entrada {entrada}): {trazado}skybox propio y ambiente {momento}, parciales "
         f"({sec_txt} m), eco de túnel, público CRSS, cámaras REP4 e IA .ad ({etiqueta}).\n",
         encoding="utf-8")
     # Ficha del circuito: la carrera rápida del fork (PR #687) lo lista con este nombre y parrilla.
@@ -1753,7 +1736,9 @@ if __name__ == "__main__":
     parser.add_argument("--superficie", choices=("auto", *NOMBRES_SUPERFICIE), default="auto",
                         help="Superficie de la calzada; auto: por celda de RNW4 según las franjas de superficie del "
                              "CSL (o las texturas de la escena si no las hay)")
+    parser.add_argument("--copos", type=float, help="Nieve que cae, en copos/m³ (0: sin copos; por defecto, "
+                        f"{nevada.DENSIDAD} en los circuitos nevados y ninguno en el resto)")
     args = parser.parse_args()
     generar(args.iso, args.plantilla, args.destino,
             entrada=args.entrada, etiqueta=args.etiqueta, nombre=args.nombre, indice_elf=args.indice_elf,
-            superficie=args.superficie)
+            superficie=args.superficie, copos=args.copos)

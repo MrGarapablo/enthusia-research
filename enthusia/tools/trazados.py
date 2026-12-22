@@ -105,6 +105,7 @@ def ambiente_rm(datos):
       - `luz_s`: fn(s) -> 0..1 desde id=13 / 255.0
       - `luz_tunel_s`: fn(s) -> 0..1 combinando id=13 / 255.0 con id=12
       - `ambiente_s`: fn(s) -> (r/128, g/128, b/128) desde id=9, 10, 11
+      - `sol_s`: fn(s) -> opacidad de la sombra del sol, 0..1.5, desde id=20
       - `gamma_rm` (id=14), `cielo_tinte` (id=21, 22, 23)
     Devuelve None si falta el sub-bloque.
     """
@@ -196,6 +197,10 @@ def ambiente_rm(datos):
             max(0.0, _perfil_clamp(rm, o, float(s)) / 128.0) for o in _ps
         )
 
+    p20 = rm_base(20)
+    if p20 is not None:
+        res["sol_s"] = lambda s, _p=p20: max(0.0, _perfil_clamp(rm, _p, float(s)))
+
     return res or None
 
 
@@ -224,6 +229,25 @@ def suavizar_lateral(offsets, pasos, max_pendiente=0.18, vueltas=4):
             elif out[k] < out[j] - lim:
                 out[k] = out[j] - lim
     return out
+
+
+def obstaculos(datos):
+    """Obstáculos del sub-bloque `CSLW/HO` (pilares, barreras y postes dentro o junto a la calzada), como polígonos
+    [(x, z), ...]. Registros de 32 B desde +0x40: tipo, s, x, z del centro y, con tipo 0 (poste), el radio; con tipo 1
+    (caja), radio envolvente, largo, ancho y rumbo (el largo va por (cos, −sin))."""
+    ho = subbloques_csl(datos).get("CSLW/HO")
+    salida = []
+    if ho is None or len(ho) < 0x40:
+        return salida
+    for i in range(struct.unpack_from("<I", ho, 0x30)[0]):
+        tipo, _s, x, z, a, largo, ancho, rumbo = struct.unpack_from("<I7f", ho, 0x40 + 32*i)
+        if tipo == 0:
+            n = 8 if a >= .5 else 4
+            salida.append([(x + a*math.cos(2*math.pi*k/n), z + a*math.sin(2*math.pi*k/n)) for k in range(n)])
+        elif tipo == 1:
+            u, v = (largo/2*math.cos(rumbo), -largo/2*math.sin(rumbo)), (ancho/2*math.sin(rumbo), ancho/2*math.cos(rumbo))
+            salida.append([(x + p*u[0] + q*v[0], z + p*u[1] + q*v[1]) for p, q in ((1, 1), (-1, 1), (-1, -1), (1, -1))])
+    return salida
 
 
 def zonas_fp(datos):

@@ -8,7 +8,7 @@ import numpy as np
 from PIL import Image
 
 from autumn_hill import (
-    G, _construir_skybox, _en_rango, banco, carretera, construir,
+    ESCALA_ESPEJO, G, _construir_skybox, _en_rango, banco, carretera, construir,
     extras_circuito,
 )
 from carretera_gt4 import circuito
@@ -190,7 +190,7 @@ def capas(datos):
     res = {1: modelo(normal_op, normal_ad), 9: mdls(modelo(espejo_op, espejo_ad)),
            13: mdls(construir(*banco([(0, blanco)]), mascara, mascara=True))}
     if skybox is not None:
-        res.update({21: skybox, 23: skybox, 24: skybox})
+        res.update({21: skybox, 23: skybox, 24: _construir_skybox(datos, imagenes, factor=ESCALA_ESPEJO)})
     return res
 
 

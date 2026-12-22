@@ -57,7 +57,9 @@ python enthusia/tools/marco_strada.py "$ISO" "$BASE" "$GT4R_DATA_DIR/mods/marco"
 | `trazados`, `carretera_gt4` | Reconstruct the CSL path, sample track boundaries and build RNW4 road data. |
 | `escenario`, `texturas_bg` | Read BG06 scenery, draw state, GS02 textures and section 7 palette curves. |
 | `autumn_hill`, `marco_strada` | Build experimental course mods and the dedicated nighttime variant. |
-| `moviles` | Convert traffic, birds and other moving scenery to animated GT4R models. Used by `autumn_hill`. |
+| `moviles` | Convert traffic, birds, spinning objects and scrolling screens to animated GT4R models. Used by `autumn_hill`. |
+| `visibilidad` | Convert BG06 visibility windows and PVC lists to GT4R `Vls0` lists. Used by `autumn_hill`. |
+| `nevada` | Recreate falling snow on snowy tracks. Used by `autumn_hill`; `--copos` sets the density in flakes per m³, and 0 disables it. |
 | `gt3course`, `trk2gt3` | Shared binary writers, racing-line fitting and HUD map generation. The map uses ImageMagick when available or Pillow otherwise. |
 
 ## Script index

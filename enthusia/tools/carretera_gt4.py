@@ -46,14 +46,52 @@ def _ordenar_superficies(tipos, ventana=3, minimo=0.05):
 # si hay nieve), 2 nieve suelta (5), 3 agarre alto (9, 110 %), 4 firme de menos agarre con compuesto de calle (1, 90 %),
 # 5 adoquín mojado: una fila de cada FILAS_AGUA es material 12 con la marca de mojado (GT4R levanta agua, pero esa
 # superficie, la 21, no bota) y el resto material 1 (bota 5 mm, sin agua). Al rodar se notan los dos efectos.
-CLASES = 6
+# Como los circuitos de GT4 (crs/tsukuba, crs/midfield): 6 piano (material 1), 7 césped (2), 8 grava (3).
+CLASES = 9
 FILAS_AGUA = 3
+
+
+def _obstaculos(obstaculos, centros, derecha, perfiles, muros):
+    """Añade a `muros` una cadena cerrada por obstáculo (polígono (x, z)) y devuelve {fila: [primer vértice de cada
+    arista]} de las filas cercanas. Las cadenas dejan la zona libre a su izquierda (vistas desde arriba, con −z hacia
+    arriba, van en sentido horario) y sus vértices son esquinas (indicador 1), para que un poste no pase entre dos puntos
+    de la carrocería. Se omiten los que quedan enteros fuera de los muros del borde."""
+    filas = {}
+    n = len(centros)
+    for poligono in obstaculos:
+        q = np.asarray(poligono, float)
+        if np.sum(q[:, 0]*-np.roll(q[:, 1], -1) - np.roll(q[:, 0], -1)*-q[:, 1]) > 0:
+            q = q[::-1]
+        cerca, dentro = set(), False
+        for a, b in zip(q, np.roll(q, -1, 0)):
+            for p in a + (b - a) * np.linspace(0, 1, int(np.linalg.norm(b - a)) + 2)[:, None]:
+                d = np.hypot(centros[:, 0] - p[0], centros[:, 2] - p[1])
+                i = int(d.argmin())
+                if d[i] > 40:
+                    continue
+                lado = (p[0] - centros[i, 0])*derecha[i, 0] + (p[1] - centros[i, 2])*derecha[i, 2]
+                dentro = dentro or perfiles[i][0][0] + .1 < lado < perfiles[i][-1][0] - .1
+                cerca.add(i)
+        if not dentro:
+            continue
+        inicio = len(muros)
+        for j, p in enumerate(q):
+            i = int(np.hypot(centros[:, 0] - p[0], centros[:, 2] - p[1]).argmin())
+            lado = (p[0] - centros[i, 0])*derecha[i, 0] + (p[1] - centros[i, 2])*derecha[i, 2]
+            altura = centros[i, 1] + np.interp(lado, *np.array(perfiles[i]).T)
+            tag = len(q) if j == 0 else -len(q) if j == len(q)-1 else 0
+            muros.append((p[0], altura, p[1], (tag & 0xffff) | 0x10000))
+        for i in {(i + k) % n for i in cerca for k in range(-5, 6)}:
+            filas.setdefault(i, []).extend(range(inicio, len(muros)))
+    return filas
 
 
 def carretera(largo, centros, derecha, distancias, plazas, perfiles, *, sectores=(), luz_s=None, tuneles=(), mojado=False,
               abierto=False, salida=0.0, meta=0.0, tierra=False, superficie=None, cuenta_superficies=None,
-              cuenta_materiales=None):
-    """RNW4 de dos bordes. `abierto`: carretera punto a punto (sin unir el final con el principio), con la línea de
+              cuenta_materiales=None, pianos=None, obstaculos=()):
+    """RNW4 de dos bordes. `pianos`: (izquierdo, derecho) m de piano por fila; con ellos los márgenes de asfalto son
+    material 0 (el 1 queda para los pianos) y la primera columna de cada margen acaba donde acaba el piano.
+    `obstaculos`: polígonos (x, z) sólidos dentro de la carretera (ver _obstaculos). `abierto`: carretera punto a punto (sin unir el final con el principio), con la línea de
     salida en `salida` (+0x18) y la meta en `meta` (+0x1C), distancias desde el principio de la carretera, como la
     recta de Las Vegas de GT4 (meta a 399,7 m de 817,1 m)."""
     n = len(centros)
@@ -97,6 +135,12 @@ def carretera(largo, centros, derecha, distancias, plazas, perfiles, *, sectores
         der = min(der, x[-1]-.6)
         lateral = np.r_[np.linspace(x[0], izq, 4), np.linspace(izq, der, 11)[1:],
                         np.linspace(der, x[-1], 4)[1:]]
+        if pianos is not None:
+            ai, ad = pianos[i]
+            if ai and izq - ai > x[0] + .3:
+                lateral[1:3] = (x[0] + izq - ai) / 2, izq - ai
+            if ad and der + ad < x[-1] - .3:
+                lateral[14:16] = der + ad, (x[-1] + der + ad) / 2
         fila = p+lateral[:, None]*q
         fila[:, 1] += np.interp(lateral, x, y)
         filas.append(fila)
@@ -132,6 +176,7 @@ def carretera(largo, centros, derecha, distancias, plazas, perfiles, *, sectores
         for j, (i, lado) in enumerate(cadena):
             tag = len(cadena) if j == 0 else -len(cadena) if j == len(cadena)-1 else 0
             muros.append((*filas[i][lado], tag & 0xffff))
+    de_fila = _obstaculos(obstaculos, centros, derecha, perfiles, muros)
     tabla(0x84, "3fI", muros)
     indices = []
     caras = []
@@ -164,6 +209,9 @@ def carretera(largo, centros, derecha, distancias, plazas, perfiles, *, sectores
                 indices.append((2*n - 1,))
         for j in range(i-4, i+5) if not abierto else ():
             indices.extend([(j % n,), (n+(-j-2) % n,)])
+        indices.extend((k,) for k in de_fila.get(i, ()))
+        if len(indices)-inicio > 255:
+            raise ValueError(f"Demasiados muros junto a la fila {i}")
         flags = inicio | ((len(indices)-inicio) << 24)
         en_tunel = any(s0 <= distancias[i] <= s1 for s0, s1 in tuneles)
         road_flags = 0x08 if en_tunel else (0x02 if mojado else 0)
@@ -174,10 +222,12 @@ def carretera(largo, centros, derecha, distancias, plazas, perfiles, *, sectores
             tipo = tipos[i][k]
             if tipo == 3:
                 material = 9
+            elif tipo >= 6:
+                material = (1, 2, 3)[tipo-6]
             elif tipo in (4, 5):
                 material = 12 if tipo == 5 and i % FILAS_AGUA == 0 else 1
             else:
-                material = (5 if tipo == 2 else 3 if margen else 4 if mezcla else 5) if tipo else int(margen)
+                material = (5 if tipo == 2 else 3 if margen else 4 if mezcla else 5) if tipo else int(margen and pianos is None)
             if cuenta_materiales is not None:
                 cuenta_materiales[material] = cuenta_materiales.get(material, 0) + 1
             mat_kind = material | ((road_flags | (0x02 if material == 12 else 0)) << 8)

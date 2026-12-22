@@ -6,6 +6,12 @@ B0 = 1 la fase sube y baja dentro del mismo ciclo. En GT4R la ranura 1 pasa a se
 script por objeto que escribe la traslación en tres registros; el programa de dibujo la aplica
 con la orden 0x45. GT4R no anima las paletas de estos modelos: el aleteo de las aves (atlas de
 celdas, tipo 4) se hace con una forma por celda y un conmutador 0x4D. Solo cambia el fichero de los circuitos que tienen objetos móviles.
+
+Giro (0x1c316c): `ángulo += C0·2π/60` por fotograma alrededor del mismo eje Z local, con centro en el origen
+del nodo; C0 son vueltas por segundo. Se traduce con la orden 0x48.
+
+Pantallas: el desplazamiento de UV por paleta reduce la textura a 16x16 y borra su dibujo. Las pantallas
+llevan dos fotogramas clave con las UV separadas un número entero de vueltas y la orden 0x4C mezcla entre ellos.
 """
 from dataclasses import dataclass, field
 import math
@@ -31,7 +37,12 @@ class Movil:
     fin: float                   # BC, en metros
     triangular: bool             # B0 = 1
     celdas: int = 0              # celdas del atlas de vuelo; 0 si no tiene
+    margen: float = 0.           # m que se suman a la esfera de descarte
+    lugar: tuple = ()            # centro (x, y, z) desde el que se mide `alcance`
+    alcance: float = 0.          # solo se dibuja con un coche a menos de estos metros (0: siempre)
     paso: int = 0                # avance del atlas por fotograma, en 1/32768 de celda
+    giro: float = 0.             # C0: vueltas por segundo alrededor de `eje`, con centro en `lugar`
+    uv: tuple = ()               # (ciclos por fotograma, vueltas de U, vueltas de V) de una pantalla
     fases: list = field(default_factory=lambda: [{} for _ in range(4)])  # grupos por fase de dibujo
 
     @property
@@ -56,12 +67,43 @@ def objetos_moviles(datos):
     siguiente = dict(zip(inicios, inicios[1:]))
     salida = []
     for i in range(primero, min(primero + n_obj, n_nodos)):
-        modo, vel, z0, z1 = struct.unpack_from("<I3f", pc, parametros + 0x100*(i - primero) + 0xB0)
-        if not vel > 0 or z0 == z1 or not geometria[i]:
+        modo, vel, z0, z1, giro = struct.unpack_from("<I4f", pc, parametros + 0x100*(i - primero) + 0xB0)
+        if not geometria[i]:
+            continue
+        if not vel > 0 or z0 == z1:
+            if giro and math.isfinite(giro):
+                salida.append(Movil(i, [(o, siguiente[o]) for o in geometria[i]],
+                                    struct.unpack_from("<3f", pc, bg + 0x100*i + 0x80), 0., 0., 0., False, giro=giro,
+                                    lugar=struct.unpack_from("<3f", pc, bg + 0x100*i + 0x90)))
             continue
         salida.append(Movil(i, [(o, siguiente[o]) for o in geometria[i]],
                             struct.unpack_from("<3f", pc, bg + 0x100*i + 0x80), vel, z0, z1, modo == 1))
     return salida
+
+
+def es_pantalla(im, info, du, dv, vertices):
+    """Material de scroll cuyo dibujo hay que conservar: pocas caras, avance lento y, si es una mezcla normal,
+    con detalle que se pierde en la rejilla de 16x16 de la paleta. El agua y las fuentes siguen por paleta."""
+    if vertices > 64 or max(abs(du), abs(dv)) > .01 or max(im.size) <= 16:
+        return False
+    if info["dw8"] != 0x44:
+        return info["dw8"] in (0, 0x48)
+    a = np.asarray(im.convert("RGBA"), dtype=float)
+    rgb = a[..., :3] * (a[..., 3:] / 255 if info["tcc"] else 1)
+    h, w = rgb.shape[:2]
+    by, bx = max(1, h // 16), max(1, w // 16)
+    media = rgb.reshape(h // by, by, w // bx, bx, 3).mean((1, 3)).repeat(by, 0).repeat(bx, 1)
+    return np.sqrt(((rgb - media) ** 2).mean()) > .5 * rgb.std()
+
+
+def pantalla(du, dv, nodo):
+    """Móvil de una pantalla que desplaza sus UV (du, dv) por fotograma, en ciclos de vueltas enteras."""
+    mayor, menor = (du, dv) if abs(du) >= abs(dv) else (dv, du)
+    ciclos = min(range(1, 9), key=lambda n: (round(abs(n*menor/mayor - round(n*menor/mayor)), 2), n))
+    vueltas = math.copysign(ciclos, mayor), round(ciclos * menor / abs(mayor))
+    if abs(du) < abs(dv):
+        vueltas = vueltas[::-1]
+    return Movil(nodo, [], (), 0., 0., 0., False, uv=(abs(mayor) / ciclos, *vueltas))
 
 
 def separar_atlas(moviles, animaciones, imagenes, clamps, tccs):
@@ -100,9 +142,13 @@ def _codificar(ordenes):
                     + b"".join(struct.pack("<BH", 0x05, c) for c in o[1]) for o in ordenes)
 
 
-def programa(k, fijas, por_celda):
-    """Programa del móvil k: trasladar según sus registros, dibujar lo fijo y la celda que toque."""
-    p = struct.pack("<BH", 0x45, CELDAS*k) + _codificar(fijas)
+def programa(k, movil, fijas, por_celda):
+    """Programa del móvil k: trasladar, girar o mezclar las UV según sus registros, dibujar lo fijo y la celda que toque."""
+    if movil.giro:
+        p = (struct.pack("<B3f", 0x11, *movil.lugar) + struct.pack("<BH", 0x48, CELDAS*k)
+             + struct.pack("<B3f", 0x11, *(-v for v in movil.lugar)) + _codificar(fijas))
+    else:
+        p = struct.pack("<BH", 0x4C if movil.uv else 0x45, CELDAS*k) + _codificar(fijas)
     if por_celda:
         casos = [_codificar(o) for o in por_celda]
         n = len(casos)
@@ -121,6 +167,16 @@ def _script(movil, celda, auxiliar):
     real = lambda v: struct.pack("<Bf", 0x11, v)       # noqa: E731
     leer = lambda c: struct.pack("<BH", 0x12, c)       # noqa: E731
     guardar = lambda c: struct.pack("<BH", 0x14, c)    # noqa: E731
+    if movil.giro or movil.uv:
+        # Parte decimal de los ciclos transcurridos: grados de giro o peso del segundo fotograma clave.
+        c = (leer(0x8000) + entero(MS_POR_PASO) + b"\x33\x3c" + real(movil.giro / 60 if movil.giro else movil.uv[0])
+             + b"\x82" + guardar(auxiliar) + leer(auxiliar) + leer(auxiliar) + b"\x8c\x3c\x81")
+        if movil.uv:
+            return c + guardar(celda) + b"\x23\x00"
+        c += real(360.) + b"\x82" + guardar(celda)
+        for k, v in enumerate(movil.eje):
+            c += real(v) + guardar(celda + 1 + k)
+        return c + b"\x23\x00"
     vueltas = movil.velocidad / (60 * 1024) * (2 if movil.triangular else 1)
     # auxiliar = ((time/16 + inicial) % periodo) · fase por fotograma, en 0..1 (0..2 si es triangular)
     c = (leer(0x8000) + entero(MS_POR_PASO) + b"\x33" + entero(FASE_INICIAL) + b"\x30"
@@ -131,7 +187,12 @@ def _script(movil, celda, auxiliar):
     c += real(movil.fin - movil.inicio) + leer(auxiliar) + b"\x82" + real(movil.inicio) + b"\x80" + guardar(auxiliar)
     for k, v in enumerate(movil.eje):
         c += leer(auxiliar) + real(v) + b"\x82" + guardar(celda + k)
-    if movil.celdas:
+    if movil.alcance:
+        # Orden 0xC1, pregunta 0: distancia al coche más cercano. Valor 1 = celda sin forma: no se dibuja nada.
+        for k, v in enumerate(movil.lugar):
+            c += real(v) + guardar(auxiliar + 1 + k)
+        c += struct.pack("<BHH", 0xC1, 0, auxiliar + 1) + real(movil.alcance) + b"\x87" + guardar(celda + 3)
+    elif movil.celdas:
         c += (leer(0x8000) + entero(MS_POR_PASO) + b"\x33\x3c" + real(movil.paso / 32768) + b"\x82\x8c"
               + entero(movil.celdas) + b"\x34" + guardar(celda + 3))
     return c + b"\x23\x00"
@@ -154,12 +215,22 @@ def envolver(gtm, moviles):
         out += _script(movil, CELDAS*k, auxiliar)
     out += b"\0" * (-len(out) % 16)
     struct.pack_into("<I", out, 0x10, len(out))
-    struct.pack_into("<3H", out, 0x20, auxiliar + 1, 0, 1)
+    struct.pack_into("<3H", out, 0x20, auxiliar + 4, 0, 1)
     struct.pack_into("<I", out, 0x4C, tabla)
     struct.pack_into("<I", out, 0x5C, codigo)
     return bytes(out)
 
 
-def reflejos_como_gtm1(env):
-    """En un MDLS, Env0 +0x30/+0x34 pesan los reflejos de entorno del escenario; en un GTM1 el peso es 1."""
-    struct.pack_into("<2f", env, 0x30, 0., 1.)
+REFLEJO_CRISTAL = 1.5
+
+
+def reflejos_de_mdls(nodos):
+    """En un MDLS, el reflejo de entorno pesa 1 - 0,8·|cos| (Env0 +0x30/+0x34); en un GTM1, 1. El mismo ajuste vale para
+    los coches: ponerlo a 0 los dejaba pálidos en túneles y sombras. Se queda el 0,8 de GT4 y se aclaran los cristales
+    verticales, que se ven de frente; la calzada se ve casi rasante y apenas pierde."""
+    for fase in nodos:
+        for grupos in fase.values():
+            for clave, tris in grupos.items():
+                if clave[3]:
+                    grupos[clave] = [tuple((*v[:5], *(min(255, round(c*REFLEJO_CRISTAL)) for c in v[5:8]), *v[8:])
+                                           if abs(v[10]) < .5 else v for v in tri) for tri in tris]

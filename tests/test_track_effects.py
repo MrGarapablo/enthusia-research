@@ -17,6 +17,7 @@ from autumn_hill import (ADOQUIN_MOJADO, ASFALTO, NIEVE, SECA_DE_MOJADA, TIERRA,
 from escenario import animaciones_material, scroll_uv
 from marco_strada import _marcar_mojado
 from moviles import objetos_moviles
+from visibilidad import _opacidad, _ventana
 
 
 def container(*sections):
@@ -171,6 +172,48 @@ class MovingObjectTests(unittest.TestCase):
         found = objetos_moviles(container(bytes(pc)))
         self.assertEqual(len(found), 1)
         self.assertEqual((found[0].inicio, found[0].fin), (-50.0, 50.0))
+
+
+    def test_spin_without_travel(self):
+        bg, params = 0x20, 0x620
+        pc = bytearray(params + 0x100)
+        struct.pack_into("<II", pc, 4, bg, params)
+        struct.pack_into("<I", pc, 0x10, params)
+        struct.pack_into("<H", pc, bg + 0x10, 1)
+        struct.pack_into("<HH", pc, bg + 0x18, 0, 1)
+        struct.pack_into("<I", pc, bg + 0x20, 0x300)
+        struct.pack_into("<f", pc, params + 0xC0, 0.25)
+        found = objetos_moviles(container(bytes(pc)))
+        self.assertEqual([m.giro for m in found], [0.25])
+
+
+class VisibilityTests(unittest.TestCase):
+    def test_window_kind_follows_flag_priority(self):
+        block = bytearray(0x100)
+        struct.pack_into("<4f", block, 0xA0, 0, 0, 80, 100)
+        struct.pack_into("<4f", block, 0xE0, 10, 20, 30, 40)
+        for flags, kind, window in ((0x210000, 1, (0, 0, 80, 100)), (0x200000, 3, (10, 20, 30, 40)), (0, 0, (0, 0, 0, 0))):
+            struct.pack_into("<I", block, 0x50, flags)
+            self.assertEqual(_ventana(block, 0), (kind, window))
+
+    def test_opacity_ramps(self):
+        window = (10, 20, 30, 40)
+        self.assertEqual([_opacidad(window, x) for x in (5, 15, 25, 35, 45)], [0.0, 0.5, 1.0, 0.5, 0.0])
+        self.assertEqual(_opacidad((0, 0, 0, 0), 999), 1.0)
+
+
+class ObstacleTests(unittest.TestCase):
+    def test_posts_and_boxes(self):
+        block = bytearray(0x40 + 64)
+        struct.pack_into("<I", block, 0x30, 2)
+        struct.pack_into("<I7f", block, 0x40, 0, 0, 5, 7, 0.25, 0, 0, 0)
+        struct.pack_into("<I7f", block, 0x60, 1, 0, 0, 0, 3, 4, 2, 0)
+        with mock.patch.object(trazados, "subbloques_csl", return_value={"CSLW/HO": bytes(block)}):
+            post, box = trazados.obstaculos(b"")
+        self.assertEqual(len(post), 4)
+        for x, z in post:
+            self.assertAlmostEqual(math.hypot(x - 5, z - 7), 0.25)
+        self.assertEqual({(round(x), round(z)) for x, z in box}, {(2, 1), (-2, 1), (-2, -1), (2, -1)})
 
 
 if __name__ == "__main__":
