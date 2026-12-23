@@ -88,9 +88,10 @@ def _obstaculos(obstaculos, centros, derecha, perfiles, muros):
 
 def carretera(largo, centros, derecha, distancias, plazas, perfiles, *, sectores=(), luz_s=None, tuneles=(), mojado=False,
               abierto=False, salida=0.0, meta=0.0, tierra=False, superficie=None, cuenta_superficies=None,
-              cuenta_materiales=None, pianos=None, obstaculos=()):
+              cuenta_materiales=None, pianos=None, obstaculos=(), margen_tierra=True):
     """RNW4 de dos bordes. `pianos`: (izquierdo, derecho) m de piano por fila; con ellos los márgenes de asfalto son
     material 0 (el 1 queda para los pianos) y la primera columna de cada margen acaba donde acaba el piano.
+    `margen_tierra`: los márgenes de tierra son grava (material 3) en vez de la tierra de la pista (5).
     `obstaculos`: polígonos (x, z) sólidos dentro de la carretera (ver _obstaculos). `abierto`: carretera punto a punto (sin unir el final con el principio), con la línea de
     salida en `salida` (+0x18) y la meta en `meta` (+0x1C), distancias desde el principio de la carretera, como la
     recta de Las Vegas de GT4 (meta a 399,7 m de 817,1 m)."""
@@ -227,7 +228,7 @@ def carretera(largo, centros, derecha, distancias, plazas, perfiles, *, sectores
             elif tipo in (4, 5):
                 material = 12 if tipo == 5 and i % FILAS_AGUA == 0 else 1
             else:
-                material = (5 if tipo == 2 else 3 if margen else 4 if mezcla else 5) if tipo else int(margen and pianos is None)
+                material = (5 if tipo == 2 else 3 if margen and margen_tierra else 4 if mezcla else 5) if tipo else int(margen and pianos is None)
             if cuenta_materiales is not None:
                 cuenta_materiales[material] = cuenta_materiales.get(material, 0) + 1
             mat_kind = material | ((road_flags | (0x02 if material == 12 else 0)) << 8)

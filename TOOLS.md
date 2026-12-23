@@ -26,6 +26,8 @@ python enthusia/tools/packs_enthusia.py "$ISO" "$GT4" "$TOOL" output/pack --entr
 python enthusia/tools/revision_lote.py output/pack output/report
 ```
 
+Car exports are grouped in a single `enth_cars` mod and tracks in `enth_tracks`. `packs/` inside each one lists the files of every pack. Exporting a pack or track that is already in the group fails; use a fresh directory.
+
 `extract` without IDs extracts the entire volume. `packs_enthusia.py` without a selection builds six packs containing 92 cars; `--todos` requests all 211. Review `output/report/indice.html` and `informe.json` before installing. Inventory checks cannot detect visual defects.
 
 ## Tracks
@@ -45,22 +47,32 @@ For GT4R, create a fresh, isolated profile and extract a course template from yo
 export GT4R_DATA_DIR="$(mktemp -d)"
 "$TOOL" extract "$GT4" crs/route5 "$GT4R_DATA_DIR/template"
 BASE="$GT4R_DATA_DIR/template/crs/route5"
-python enthusia/tools/autumn_hill.py "$ISO" "$BASE" "$GT4R_DATA_DIR/mods/enth_seine" \
+python enthusia/tools/autumn_hill.py "$ISO" "$BASE" "$GT4R_DATA_DIR/mods" \
   --entrada 117 --etiqueta enth_seine --nombre "Route de la Seine" --indice-elf 5
-"$TOOL" extract "$GT4" crs/icerace "$GT4R_DATA_DIR/template"  # snow drivers, for Wintertraum
-python enthusia/tools/autumn_hill.py "$ISO" "$BASE" "$GT4R_DATA_DIR/mods/enth_wintertraum" \
+"$TOOL" extract "$GT4" crs/icerace.ad "$GT4R_DATA_DIR/template"  # AI drivers for snow, dirt and rain
+python enthusia/tools/autumn_hill.py "$ISO" "$BASE" "$GT4R_DATA_DIR/mods" \
   --entrada 119 --etiqueta enth_wintertraum --nombre "Wintertraum" --indice-elf 7 \
-  --pilotos-nieve "$GT4R_DATA_DIR/template/crs/icerace.ad"
-python enthusia/tools/marco_strada.py "$ISO" "$BASE" "$GT4R_DATA_DIR/mods/marco"
+  --pilotos-icerace "$GT4R_DATA_DIR/template/crs/icerace.ad"
+python enthusia/tools/marco_strada.py "$ISO" "$BASE" "$GT4R_DATA_DIR/mods-marco"
 ```
 
-`--indice-elf` selects the sector timing table in the US executable. It differs from the disc entry: the index is the entry minus 112 (Mystic Caveway is entry 130 with `--indice-elf 18`; its reverse, 180, uses 68). `--superficie auto|asfalto|tierra|nieve` sets the road surface; `auto` reads each RNW4 cell's surface from the CSL strips (scene textures are the fallback) and writes `surface = dirt` or `snow` to the course file when loose surface covers at least 40% of the road, or `road = wet` on rainy tracks. On snowy tracks, `--pilotos-nieve` takes `crs/icerace.ad` from your own GT4 disc; without it the exporter prints a warning and AI cars enter corners too fast. See [track rendering notes](RESEARCH.md#track-rendering-notes) for fog, sun, material animation and AI line details. The second exporter builds Marco Strada at night (120). Use matching GT4R tools with upstream change #687 for loading mod AI lines from the virtual filesystem. Point-to-point finishes on Dragon Range require additional engine support. The temporary profile may be removed by the operating system.
+To export every closed circuit at once, or only some of them:
+
+```sh
+python enthusia/tools/lote_circuitos.py "$ISO" "$BASE" output/tracks \
+  --pilotos-icerace "$GT4R_DATA_DIR/template/crs/icerace.ad" --entradas 120 171
+```
+
+Without `--entradas` it builds 35 circuits. `--abiertos` adds the point-to-point stages.
+
+`--indice-elf` selects the sector timing table in the US executable. It differs from the disc entry: the index is the entry minus 112 (Mystic Caveway is entry 130 with `--indice-elf 18`; its reverse, 180, uses 68). `--superficie auto|asfalto|tierra|nieve` sets the road surface; `auto` reads each RNW4 cell's surface from the CSL strips (scene textures are the fallback) and writes `surface = dirt` or `snow` to the course file when loose surface covers at least 40% of the road, or `road = wet` on rainy tracks. On snow, dirt and Marco Strada at night, `--pilotos-icerace` takes `crs/icerace.ad` from your own GT4 disc; without it the exporter prints a warning and AI cars hit the walls more often. See [track rendering notes](RESEARCH.md#track-rendering-notes) for fog, sun, material animation and AI line details. For Marco Strada at night, use `autumn_hill.py --entrada 120 --indice-elf 8`, or the batch command: it has the wet reflections, sea, beams and AI described in the research notes. `marco_strada.py` is the earlier dedicated exporter and lacks them. Use matching GT4R tools with upstream change #687 for loading mod AI lines from the virtual filesystem. Point-to-point finishes on Dragon Range require additional engine support. The temporary profile may be removed by the operating system.
 
 | Module | Purpose |
 |---|---|
 | `trazados`, `carretera_gt4` | Reconstruct the CSL path, sample track boundaries and build RNW4 road data. |
 | `escenario`, `texturas_bg` | Read BG06 scenery, draw state, GS02 textures and section 7 palette curves. |
-| `autumn_hill`, `marco_strada` | Build experimental course mods and the dedicated nighttime variant. |
+| `autumn_hill`, `marco_strada` | Build experimental course mods; `marco_strada` is an earlier nighttime prototype whose helpers are still used. |
+| `lote_circuitos`, `agrupar_mods` | Export circuits in parallel and group packs into `enth_cars` and `enth_tracks`. |
 | `moviles` | Convert traffic, birds, spinning objects and scrolling screens to animated GT4R models. Used by `autumn_hill`. |
 | `visibilidad` | Convert BG06 visibility windows and PVC lists to GT4R `Vls0` lists. Used by `autumn_hill`. |
 | `nevada` | Recreate falling snow on snowy tracks. Used by `autumn_hill`; `--copos` sets the density in flakes per m³, and 0 disables it. |
@@ -93,5 +105,5 @@ Names below omit `.py`. Some files are helper modules, others are experimental t
 |---|---|
 | `carroceria_gt4r`, `reflejo_pintura`, `aleron_escapes_gt4r` | Build day/night bodies, paint reflections, wing layers and exhaust positions. |
 | `categoria_gt4r`, `suspension_gt4r` | Assign GT4 categories and read stock PAL suspension data. |
-| `hacer_banners_marcas`, `logos_web_gt4r`, `miniaturas_gt4r` | Prepare dealer banners, manufacturer logos and thumbnails. Some operations use the network. |
+| `hacer_banners_marcas`, `logos_web_gt4r`, `miniaturas_gt4r` | Prepare dealer banners (GT4 strips and the 960×450 photos of GT4 Spec II), manufacturer logos and thumbnails. Some operations use the network. |
 | `gles_gt4r`, `tomas_coches_gt4r` | Configure OpenGL ES and capture review images in a test profile. |

@@ -8,7 +8,7 @@ This is a research archive about the PS2 game's file formats, cars, tracks and p
 
 Two starting points: follow the 1995 Dauer EB110 SS from entry 485 to a GT4R car record, or [study Route de la Seine](https://mrgarapablo.github.io/enthusia-research/#tracks) to see how road geometry, scenery and draw state fit together.
 
-**Continuing the research?** [Reproduce the EB110 experiment](RESEARCH.md) to trace a vehicle field from disc to track, check the offset table and pick an open question.
+**Continuing the research?** [Reproduce the EB110 experiment](RESEARCH.md) to trace a vehicle field from disc to track, check the [car data reference](RESEARCH.md#car-data-reference) and [track notes](RESEARCH.md#track-rendering-notes), and pick an open question.
 
 ## Setup
 
@@ -30,7 +30,7 @@ python enthusia/tools/mallas.py "$ISO" 485 --texturas --salida output/model
 
 Import `output/model/0485.obj` into Blender. Keep the material and texture files alongside it. At LOD 0 the exporter reported **199 strips and 5,356 triangles**.
 
-For GT4R, use a fresh destination. The exporter replaces same-name packs and may fetch manufacturer artwork from external services.
+For GT4R, use a fresh destination. The exporter writes one `enth_cars` mod and may fetch manufacturer artwork from external services.
 
 ```sh
 GT4="/path/to/Gran Turismo 4.iso"
@@ -47,7 +47,7 @@ The exporter applies Enthusia's own drag and downforce, decoded from the executa
 python enthusia/tools/trazados.py "$ISO" output/layouts 113 117 120 121 182
 ```
 
-This reads the centerlines of Autumn Hill, Route de la Seine, both Marco Strada variants and Dragon Range Downhill. See the [track tool reference](TOOLS.md#tracks) for textured OBJ export and GT4R experiments.
+This reads the centerlines of Autumn Hill, Route de la Seine, both Marco Strada variants and Dragon Range Downhill. See the [track tool reference](TOOLS.md#tracks) for textured OBJ export, GT4R experiments and exporting several circuits at once.
 
 ## Contributing
 

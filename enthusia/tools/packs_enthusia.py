@@ -10,6 +10,7 @@ import shutil
 import struct
 import subprocess
 import sys
+from tempfile import TemporaryDirectory
 
 from PIL import Image, ImageDraw
 
@@ -17,6 +18,7 @@ RAIZ = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(RAIZ / "enthusia" / "tools"))
 sys.path.insert(0, str(RAIZ / "gt4r" / "comun" / "tools"))
 
+from agrupar_mods import agregar
 from importar import OPTICAS_INI, ajustes_gt4r, generar, materiales_pintura, mecanica_auto, shashu_info
 from hacer_banners_marcas import banner_commons
 from logos_web_gt4r import _componer
@@ -157,6 +159,21 @@ NUEVOS_MAKERS = {
     "Smart":         ("smart",         "DE", "Smart, Alemania, 1994.", 1345, [
         ("Smart 450 4a.jpg", "0.5;0.55"), ("2004 Smart Roadster Speedsilver Automatic 700cc Front.jpg", "0.5;0.6")]),
 }
+# Fotos de la sala en Spec II (960x450, una o más por marca; ver hacer_banners_marcas.py). La primera es la que se ve en
+# GT4R 0.3.0 y enseña el modelo que vende la sala; a este tamaño las de la franja de 640x182 cortaban varios coches.
+FOTOS_SPEC2 = {
+    "Austin-Healey": [("Austin Healey Sprite BW 2019-06-16 14-19-43.jpg", "0.5;0.55"),
+                      ("Austin-Healey 100-6 BN4 (1957) Solitude Revival 2019 IMG 1839.jpg", "0.5;0.55")],
+    "Dauer": [("1995 Bugatti EB110SS in Blu Bugatti, front left (Greenwich).jpg", "0.5;0.6"),
+              ("1995 Bugatti EB110SS in Blu Bugatti, rear left1 (Greenwich).jpg", "0.5;0.6"),
+              ("Dauer 962 LM - Mauro Baldi, Yannick Dalmas & Hurley Haywood at Mulsanne Corner at the 1994 Le Mans (31130420074).jpg", "0.6;0.7")],
+    "De Tomaso": [("1974 De Tomaso Pantera GTS in Red and Black, front left.jpg", "0.5;0.6"),
+                  ("De Tomaso Pantera GTS (1972) Classic-Gala 2022 1X7A0371.jpg", "0.5;0.5")],
+    "Saab": [("2005 Saab 9-5 Aero Automatic 2.3.jpg", "0.5;0.6"),
+             ("Saab 9-5 3.0T Griffin 2003 (13522331175) (cropped).jpg", "0.5;0.45")],
+    "Smart": [("Smart fortwo (6449093).jpg", "0.5;0.42"),
+              ("2004 Smart Roadster Speedsilver Automatic 700cc Front.jpg", "0.5;0.6")],
+}
 FOTOS_CACHE = RAIZ / "salida" / "enthusia" / "makers_fotos"
 
 # Tabla completa de los 46 fabricantes de ShashuInfo (D000[108] +0x14) -> nombre de marca GT4R.
@@ -217,8 +234,9 @@ icon = makers/{clave}_icon.png
 logo = makers/{clave}_logo.png
 """, encoding="utf-8")
     if fotos:
-        # Banner de la sala del concesionario: GT4R lo lee de files/piece/tuner_screen/<clave>.strb del mod.
-        fuentes = banner_commons(plantilla, mod / "files" / "piece" / "tuner_screen", clave, fotos, FOTOS_CACHE)
+        # Fotos de la sala del concesionario: files/piece/tuner_screen/<clave>.strb (GT4) e img/<clave>_<n>.img (Spec II).
+        fuentes = banner_commons(plantilla, mod / "files" / "piece" / "tuner_screen", clave, fotos, FOTOS_CACHE,
+                                 FOTOS_SPEC2.get(maker))
         with (carp / "fuentes_banners.md").open("a", encoding="utf-8") as f:
             f.write("\n".join(fuentes) + "\n")
 
@@ -400,20 +418,24 @@ def main():
     p.add_argument("--donante-auto", action="store_true", help="usa el selector automático de donante en todos los coches")
     a = p.parse_args()
 
+    if not re.fullmatch(r"[\w-]+", a.nombre_pack):
+        p.error("Nombre de paquete no válido")
     disco = Enthusia(a.iso)
-    a.destino.mkdir(parents=True, exist_ok=True)
     if a.todos or a.entradas:
         entradas = list(range(312, 523)) if a.todos else a.entradas
         nombre_pack = "enth_todos" if a.todos and a.nombre_pack == "enth_seleccion" else a.nombre_pack
         lista = entradas_a_lista(a.iso, disco, entradas)
-        print(f"\n=== Generando {nombre_pack} ({len(lista)} coches) ===", flush=True)
-        construir_pack(disco, nombre_pack, lista, a.destino / nombre_pack, a.gt4, a.gt4tool,
-                       donante_auto=a.donante_auto, aero_enthusia=not a.aero_donante)
-        return
-    for nombre_pack in a.packs:
-        print(f"\n=== Generando {nombre_pack} ({len(PACKS[nombre_pack])} coches) ===", flush=True)
-        construir_pack(disco, nombre_pack, PACKS[nombre_pack], a.destino / nombre_pack, a.gt4, a.gt4tool,
-                       donante_auto=a.donante_auto, aero_enthusia=not a.aero_donante)
+        seleccion = {nombre_pack: lista}
+    else:
+        seleccion = {nombre: PACKS[nombre] for nombre in a.packs}
+    a.destino = a.destino.resolve()
+    a.destino.mkdir(parents=True, exist_ok=True)
+    with TemporaryDirectory(dir=a.destino.parent) as tmp:
+        for nombre, lista in seleccion.items():
+            print(f"\n=== Generando {nombre} ({len(lista)} coches) ===", flush=True)
+            construir_pack(disco, nombre, lista, Path(tmp) / nombre, a.gt4, a.gt4tool,
+                           donante_auto=a.donante_auto, aero_enthusia=not a.aero_donante)
+        agregar(a.destino, [Path(tmp) / n for n in seleccion], "enth_cars")
 
 
 if __name__ == "__main__":

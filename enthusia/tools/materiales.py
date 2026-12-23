@@ -141,7 +141,7 @@ def canal_luz(data, registro):
     return None
 
 
-def estado_aditivo(posicion, freno, mezcla):
+def estado_aditivo(posicion, freno, mezcla, placa=False):
     """Conservar la base apagada y sumar solo la emisión que corresponda."""
     # 0x48: Cs * As + Cd. 0x58 usa Ad en lugar de As; sin alfa de
     # destino en el coche, el motor lo aproxima mediante suma normal.
@@ -150,12 +150,20 @@ def estado_aditivo(posicion, freno, mezcla):
     flags = ["add", "noDepthWrite"]
     if mezcla == 0x58:
         flags.extend(["addByFrameAlpha", "keepFrameAlpha"])
+    elif freno or placa:
+        # Con lighting_shading = full GT4R pinta las sumas normales de un GLB
+        # como brillo fijo (discos, llamas), sin mirar el pedal; esta marca
+        # las excluye de ese pase y se ve igual con la iluminación original.
+        # En la luz de la matrícula evita que la placa se queme en blanco.
+        flags.append("addByFrameAlpha")
     return {
         "flags": flags,
         "lighting": {
             "ambient": [0]*3, "diffuse": [0]*3, "specular": [0]*3,
             "emission": posicion,
-            "lampEmission": [1, .12, .06] if freno else [0]*3,
+            # Neutro: la textura de encendido ya trae su color (naranja en R34 y
+            # EB110); un tinte rojo lo aplanaba frente a PCSX2.
+            "lampEmission": [1]*3 if freno else [0]*3,
         },
     }
 

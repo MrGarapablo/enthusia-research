@@ -50,11 +50,11 @@ def _arc_dev(pts, fit):
         return math.inf  # por encima de esto siempre se prefiere recta (ver build_simple_points)
     return max(abs(math.hypot(p[0] - cx, p[1] - cz) - r) for p in pts)
 
-def segment_track(points, tol=SIMPLE_TOL, min_run=SIMPLE_MIN_RUN):
+def segment_track(points, tol=SIMPLE_TOL, min_run=SIMPLE_MIN_RUN, vetados=()):
     """`points`: lista NO circular (ya rotada para empezar donde convenga) de (x, z). Ajuste voraz:
     extiende cada tramo (recta o arco) mientras quepa dentro de `tol`; devuelve
     [(start, end, es_recta, fit_circulo_o_None)] con tramos consecutivos que comparten extremos,
-    cubriendo todo el índice 0..len(points)-1."""
+    cubriendo todo el índice 0..len(points)-1. Ningún tramo acaba en un índice de `vetados`."""
     n = len(points)
     segs = []
     start = 0
@@ -67,12 +67,15 @@ def segment_track(points, tol=SIMPLE_TOL, min_run=SIMPLE_MIN_RUN):
             fit = fit_circle(window) if len(window) >= 3 else None
             ad = _arc_dev(window, fit)
             if sd <= tol or ad <= tol:
-                last_good = (end, sd <= tol, fit)
+                if end not in vetados:
+                    last_good = (end, sd <= tol, fit)
                 end += 1
             else:
                 break
         if last_good is None:  # ni con el tramo mínimo cabe: se acepta igual (caso raro)
             end = min(start + min_run, n - 1)
+            while end in vetados and end < n - 1:
+                end += 1
             window = points[start:end + 1]
             fit = fit_circle(window) if len(window) >= 3 else None
             segs.append((start, end, False, fit))
@@ -83,11 +86,13 @@ def segment_track(points, tol=SIMPLE_TOL, min_run=SIMPLE_MIN_RUN):
         start = e
     return segs
 
-def build_simple_points_raw(main_wp, n, lap, tol=SIMPLE_TOL, cerrado=True):
+
+def build_simple_points_raw(main_wp, n, lap, tol=SIMPLE_TOL, cerrado=True, vetados=()):
     """Segmenta la trazada suavizada y devuelve una lista de tuplas en coma flotante
     `(kind, x, z, seg, radius, heading, brake_adjust, speed_adjust)` (sin cuantizar a 1/4096),
     con centro y tangente exactos para cada arco. Devuelve `(pts, n_puntos, n_arcos)`.
-    Con `cerrado=False` (punto a punto) no se mezclan ni se unen la salida y el final."""
+    Con `cerrado=False` (punto a punto) no se mezclan ni se unen la salida y el final.
+    `vetados`: índices de `main_wp` donde no puede haber un punto (p. ej. bajo un puente)."""
     raw = [(w['P'][0] + w['Q'][0] * w['path'][0], w['P'][2] + w['Q'][2] * w['path'][0]) for w in main_wp]
     smooth = [(sum(raw[(i + j) % n][0] for j in range(-2, 3)) / 5, sum(raw[(i + j) % n][1] for j in range(-2, 3)) / 5)
               for i in range(n)]
@@ -106,7 +111,7 @@ def build_simple_points_raw(main_wp, n, lap, tol=SIMPLE_TOL, cerrado=True):
         # distancia 0 al punto y `CourseLines::place` toma siempre el tramo del último punto al primero.
         order = list(range(n - 2 * SEG_WP))
         pts_ord = [smooth[i] for i in order]
-    segs = segment_track(pts_ord, tol=tol)
+    segs = segment_track(pts_ord, tol=tol, vetados={k for k, i in enumerate(order) if i in vetados})
 
     def seg_field(i):
         return order[i % n] // SEG_WP
@@ -152,6 +157,7 @@ def build_simple_points_raw(main_wp, n, lap, tol=SIMPLE_TOL, cerrado=True):
         (xa, za), (x, z) = pts_ord[-2:]
         out.append((0, x, z, seg_field(len(order) - 1), 0.0, math.atan2(-(x - xa), -(z - za)), 0, 0))
     return out, len(out), arcs
+
 
 HAVE_MAGICK = shutil.which('magick') is not None
 

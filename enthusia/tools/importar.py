@@ -63,10 +63,10 @@ diffuse = 0.62"""]
 
 # Ajuste por coche: ópticas brillo con alfa variable pasan a lente_ca (menos luz
 # y reflejo) solo en el CLK-DTM (497), con faros gris humo en el selector de
-# Enthusia (captura PCSX2 del usuario, 18/12/2026). La Odyssey (351) y el
-# Seville (392) salieron de la lista al compararlos con sus capturas: allí los
-# faros son plateados y claros. En los 79 coches con esa firma apagaba el cromo.
-ENTRADAS_LENTE = {497}
+# Enthusia (captura PCSX2 del usuario, 18/12/2026), y en la Odyssey (351), gris
+# humo en carrera (volcado del 22/12/2026) aunque clara en el selector. En los
+# 79 coches con esa firma apagaba el cromo.
+ENTRADAS_LENTE = {351, 497}
 # Piezas 0x9012 junto a un faro descartadas como tulipa por ser opacas en sus
 # caras (censos y diagnóstico).
 TULIPAS_OPACAS = []
@@ -212,15 +212,17 @@ def _flanco(v, f, uv, textura, radio, nominal, m):
     rho = np.linalg.norm(uv[usados] - c, axis=1)
     k, b = np.polyfit(rho, r, 1) if np.ptp(rho) > 1e-3 else (0., 0.)
     radial = k > 0 and np.abs(k*rho + b - r).max() <= .01
-    if not radial and r.min() < radio*.97:
-        return None  # textura en tira que taparía el labio del aro
+    if not radial:
+        # Textura en tira: no es el flanco, sino el hombro de la banda de
+        # rodadura. Aplanado, su dibujo flotaba alrededor de la goma de GT4R
+        # (smart, EB110).
+        return None
     im = Image.open(textura).convert("RGBA")
     a = np.asarray(im).copy()
     h, w = a.shape[:2]
     alfa = a[:, :, 3] > 8
-    if radial:
-        y, x = np.mgrid[:h, :w]
-        alfa &= k*np.hypot((x + .5)/w - c[0], 1 - (y + .5)/h - c[1]) + b >= radio
+    y, x = np.mgrid[:h, :w]
+    alfa &= k*np.hypot((x + .5)/w - c[0], 1 - (y + .5)/h - c[1]) + b >= radio
     # Sin luz, el color de la textura x1,4 da la goma (~40) y la línea clara
     # (~150) de la captura de Enthusia del Bluebird.
     a[:, :, :3] = np.clip(a[:, :, :3]*1.4, 0, 255)
@@ -511,7 +513,14 @@ def _puntos_luces(emisores, desplegados, nativos=None):
 
 
 def _es_placa(canal, frente, v):
-    return not frente and canal in (2, 7) and np.max(np.abs(v[:, 0])) < .36
+    """Luz de matrícula: centrada. Algunas pasan de los 36 cm (CLK-DTM, smart, GTV…);
+    las distingue de una pareja de pilotos que llegan hasta cerca del centro."""
+    if frente or canal not in (2, 7):
+        return False
+    x = np.abs(v[:, 0])
+    # El alto descarta las dos tiras bajas del Mazda 787B (325), a 23 cm del centro.
+    return bool(x.max() < .36 or (x.max() < .5 and (
+        x.min() < .06 or (x.min() < .3 and np.ptp(v[:, 1]) > .15))))
 
 
 def piezas_por_cara(v, f):
@@ -1011,7 +1020,7 @@ def generar(disco, entrada, destino, color=0):
                             nombre = "gs_" + nombre
                             fija = ([1.25]*3 if frente else [.45]*3 if placa else
                                     [.32, .05, .025] if canal in (2, 3, 7) else [0]*3)
-                            estados[nombre] = estado_aditivo(fija, freno, mezcla)
+                            estados[nombre] = estado_aditivo(fija, freno, mezcla, placa)
                         mesh_luz = malla(vc, f, uv, n, nombre, tex, "BLEND", [255]*4)
                         escena.add_geometry(mesh_luz, node_name=f"n{nodo}_m{m}_{j}")
                     continue
@@ -1256,13 +1265,12 @@ def mecanica_auto(v, sid, layout=""):
     n = u32(v, 0x168)
     marchas = " ".join(f"{x:g}" for x in relaciones_marchas(struct.unpack_from(f"<{n}f", v, 0x16c)))
     atras, grupo = struct.unpack_from("<ff", v, 0x18c)
-    escala, r1bc = struct.unpack_from("<ii", v, 0x1B8)
+    r1bc = struct.unpack_from("<i", v, 0x1BC)[0]
     linea_roja = r1bc if ralenti < r1bc <= corte else (zona if ralenti < zona <= corte else corte - 500)
     roja_centenas = roja_gt4r(linea_roja, corte)
-    # GT4R no dibuja el sector rojo si empieza al final de la esfera.
-    # 0x6E se expresa en miles de rpm. Sin escala propia, cubrir el
-    # corte y dejar al menos una centena por encima de la línea roja.
-    escala_miles = (max(escala, round(corte), (round(linea_roja / 100) + 1) * 100) + 999) // 1000
+    # Sin 0x6E: GT4R elige la esfera con (corte + 900) / 1000, como en GT4. La escala
+    # de Enthusia (+0x1B8) daba zonas rojas de hasta 4300 rpm; el margen de roja_gt4r
+    # basta para que el sector se dibuje siempre.
     layout_lin = f"\nlayout = {layout}" if layout else ""
     # No escribir ride_height_mm desde carvdp +0x1C: en Enthusia es la altura libre mínima
     # de los bajos (40-110 mm menor que el ride_height de referencia de GT4), y en GT4R hunde
@@ -1289,8 +1297,7 @@ gears = {marchas}
 reverse = {atras:g}
 final_drive = {grupo:g}
 [raw.ENGINE]
-0x6D = {roja_centenas}
-0x6E = {escala_miles}"""
+0x6D = {roja_centenas}"""
     return DONANTES[traccion], bloque
 
 

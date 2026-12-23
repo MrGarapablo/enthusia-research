@@ -236,15 +236,64 @@ class DriverTests(unittest.TestCase):
         self.assertEqual(points[1][6:], (autumn_hill.FRENADA_CRESTA, -22))
         self.assertEqual(points[0][6:], (0, 0))
 
-    def test_snow_drivers_come_from_the_given_file(self):
-        ad = bytearray(0x180)
-        struct.pack_into("<I", ad, 12, 0x100)
-        ad[0x100:0x100 + 34] = bytes(range(1, 35))
-        sets = autumn_hill.pilotos_nieve(bytes(ad))
+    def driver_file(self):
+        """Four distinct 34-byte driver sets in slots 2 to 5."""
+        ad = bytearray(0x300)
+        for k in range(4):
+            struct.pack_into("<I", ad, 8 + 4 * k, 0x100 + 0x80 * k)
+            ad[0x100 + 0x80 * k:0x100 + 0x80 * k + 34] = bytes(range(10 * k + 1, 10 * k + 35))
+        return bytes(ad)
+
+    def test_slow_drivers_come_from_the_second_set(self):
+        sets = autumn_hill.pilotos_lentos(self.driver_file())
         self.assertEqual(len(sets), 4)
-        self.assertEqual((len(sets[0]), sets[0][0], sets[0][1], sets[0][2], sets[0][3], sets[0][33]), (0x80, 1, 75, 3, 40, 34))
+        self.assertEqual((len(sets[0]), sets[0][0], sets[0][1], sets[0][2], sets[0][3], sets[0][33]), (0x80, 11, 75, 13, 40, 44))
+        self.assertEqual(autumn_hill.pilotos_lentos(self.driver_file(), 85)[0][1], 85)
         with self.assertRaises(ValueError):
-            autumn_hill.pilotos_nieve(bytes(0x80))
+            autumn_hill.pilotos_lentos(bytes(0x80))
+
+    def test_dirt_drivers_keep_the_four_sets(self):
+        self.assertEqual([s[:2] for s in autumn_hill.pilotos_tierra(self.driver_file())],
+                         [bytes((10 * k + 1, 10 * k + 2)) for k in range(4)])
+
+
+class BridgeTests(unittest.TestCase):
+    def crossing(self, height):
+        """Open road along Z that later crosses over itself along X at s = 300, `height` metres up."""
+        below = [((0.0, 0.0, float(z)), (1.0, 0.0, 0.0)) for z in range(-50, 51, 5)]
+        above = [((float(x), height, 0.0), (0.0, 0.0, 1.0)) for x in range(-50, 51, 5)]
+        s = np.concatenate([np.arange(0, 101, 5.0), np.arange(250, 351, 5.0)])
+        wps = [{"P": p, "Q": q} for p, q in below + above]
+        sections = [[(-5.0, 0.0), (5.0, 0.0)]] * len(wps)
+        return autumn_hill._bajo_puentes(wps, s, 350.0, sections, np.zeros(len(wps)))
+
+    def test_only_points_below_the_bridge_are_rejected(self):
+        self.assertEqual(self.crossing(6.0), {9, 10, 11})  # z = -5, 0 and 5
+        self.assertEqual(self.crossing(0.5), set())
+
+    def test_segments_never_end_on_rejected_points(self):
+        points = [(float(i), 0.0 if i < 10 else (i - 10) * 1.0) for i in range(21)]
+        ends = [e for _, e, *_ in autumn_hill.R.segment_track(points)]
+        rejected = {ends[0]}
+        self.assertFalse(rejected & {e for _, e, *_ in autumn_hill.R.segment_track(points, vetados=rejected)})
+
+
+class BlendTests(unittest.TestCase):
+    def test_shadow_that_never_passes_alpha_is_a_decal(self):
+        info = {"dw8": 0x44, "tcc": 1, "dw10": 0x5360B}
+        vertices = [(0, (0, 0, 0), (0, 0), (128, 128, 128, 128))]
+        self.assertTrue(autumn_hill._calcomania_sin_z(Image.new("RGBA", (4, 4), (0, 0, 0, 145)), info, vertices))
+        self.assertFalse(autumn_hill._calcomania_sin_z(Image.new("RGBA", (4, 4), (0, 0, 0, 255)), info, vertices))
+
+    def test_puddle_mask_keeps_the_alpha_pattern(self):
+        image = Image.new("RGBA", (2, 1), (10, 20, 30, 0))
+        image.putpixel((1, 0), (10, 20, 30, 255))
+        mask = autumn_hill._mascara_pavimento(image)
+        self.assertEqual([mask.getpixel((x, 0)) for x in (0, 1)], [(255, 255, 255, 0), (255, 255, 255, 255)])
+
+    def test_buried_reflections_are_recognized(self):
+        self.assertTrue(autumn_hill._reflejo_propio({"dw8": 0x58, "dw10": 0x333001}))
+        self.assertFalse(autumn_hill._reflejo_propio({"dw8": 0x58, "dw10": 0x53001}))
 
 
 class OpenLineTests(unittest.TestCase):

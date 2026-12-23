@@ -244,4 +244,5 @@ if __name__ == "__main__":
     parser.add_argument("plantilla", type=Path)
     parser.add_argument("destino", type=Path)
     args = parser.parse_args()
-    generar(args.iso, args.plantilla, args.destino)
+    from agrupar_mods import exportar_circuito
+    exportar_circuito(generar, args.iso, args.plantilla, args.destino, "enth_marco_night")

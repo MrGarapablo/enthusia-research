@@ -128,14 +128,21 @@ def main():
     p.add_argument("--packs", nargs="+")
     a = p.parse_args()
     destino = a.destino.resolve()
+    agrupado = a.mods.resolve() / "enth_cars"
+    indices = {p.parent.name: p for p in agrupado.glob("packs/*/archivos.json")}
+    seleccion = set(a.packs or ())
+    rutas = {ruta for nombre in seleccion & indices.keys()
+             for ruta in json.loads(indices[nombre].read_text(encoding="utf-8"))}
     packs = sorted(q for q in a.mods.resolve().glob("enth_*") if (q/"cars").is_dir()
-                   and (not a.packs or q.name in a.packs))
-    if not packs or (a.packs and set(a.packs) != {q.name for q in packs}):
+                   and (not seleccion or q.name in seleccion or (q == agrupado and rutas)))
+    if not packs or seleccion - indices.keys() - {q.name for q in packs}:
         p.error("Faltan packs en la carpeta de mods")
     destino.mkdir(parents=True)
     filas = []
     for pack in packs:
         for ini in sorted((pack/"cars").glob("*.ini")):
+            if pack == agrupado and seleccion and pack.name not in seleccion and f"cars/{ini.name}" not in rutas:
+                continue
             try:
                 filas.append(inventario(ini))
             except (OSError, ValueError, KeyError, struct.error) as exc:

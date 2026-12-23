@@ -415,10 +415,9 @@ def _construir_skybox(datos, imagenes_dict, *, entrada=None, factor=1.0):
     # fragmentos de alfa baja; eso hacía los trapecios y triángulos del horizonte (121: gs434, alfa de
     # vértice 70 -> 0) y las franjas de las nubes y montañas (gs361/gs362, gs199 en 114). Las capas del
     # cielo llevan TEST 0x5360b (GEQUAL 0x60, AFAIL RGB_ONLY): lo que falla se pinta igual, sin Z.
-    for clave in sorted(grupos):
+    claves = [k for k in sorted(grupos) if grupos[k][0]]
+    for n, clave in enumerate(claves):
         tris, es_blend = grupos[clave]
-        if not tris:
-            continue
         tex = clave[2]
         juego, indice = mats[tex]
         paquetes = [(G.vif_packet(v, s, blend=es_blend), indice, len(v), len(s))
@@ -430,6 +429,15 @@ def _construir_skybox(datos, imagenes_dict, *, entrada=None, factor=1.0):
         # capa donde su faceta quedaba delante: polígonos pálidos y montañas en trapecio. Así se pintan
         # en el orden (capa, orden) de BG06. GT4R lee la 0x18 (sin prueba Z) pero no la aplica.
         dw8_sky = 0x44 if (not es_blend or dw8 in ADITIVAS) else dw8
+        if (es_blend and dw8 not in ADITIVAS and (dw10 >> 12) & 3 in (1, 3)
+                and all(grupos[k][1] for k in claves[n + 1:])):
+            # Capa mezclada sin escritura Z: con AFAIL FB_ONLY/RGB_ONLY la prueba de alfa no cambia el color,
+            # y GT4R partía la capa en dos (lo que pasa, con las opacas; lo que falla, con las mezclas) y
+            # desordenaba nubes y montañas (131 y 181: rectángulo de montañas claras con borde recto). En
+            # los halos aditivos y las capas sin mezcla la prueba sí recorta: sin ella salen rectángulos
+            # (117, 126). Si detrás viene una capa sin mezcla, se deja partida: dibujada en orden, esa capa
+            # tapaba las montañas (153: gs188/gs189 bajo gs23-25 y gs105).
+            dw10 &= ~1
         programa.append(estado_gs(dw8_sky, dw10, restaurar_z=False) + b"\x25")
         for j in range(0, len(paquetes), 400):
             programa.append((juego, [builder.add_chunk(G.chunk(paquetes[j:j+400]))]))
@@ -525,6 +533,19 @@ def _paso_inferior_sena(x, y, z):
     return y - 1.5 * t*t*(3 - 2*t) * min(1., max(0., (4. - y) / 3.))
 
 
+# Marco Strada de noche y su inverso. Su calzada también es TEST 0x250000, pero no tan oscura como la de Tsukuba
+# mojado, y `_calzada_mojada` no la reconoce.
+MARCO_NOCHE = {120, 171}
+MAR_MARCO = 340  # gs340: rizado del mar, sumado sobre el color de borrado
+
+
+def _reflejo_propio(info):
+    """Reflejo que Enthusia trae modelado bajo la calzada (estelas de las farolas, reloj, rótulos): ALPHA 0x58
+    (Cs·Ad + Cd, ponderado por el alfa del pavimento) y prueba de Z siempre superada. GT4R sí prueba la Z y lo
+    dejaba enterrado."""
+    return info["dw8"] == 0x58 and info["dw10"] == 0x333001
+
+
 def _calzada_mojada(paquetes_bg, crudas, eje_m, eje_kd):
     """El pavimento reflectante (TEST 0x250000) es casi negro: la luz la pone el reflejo (124/175: 3,7/255;
     el resto de circuitos, 17 o más)."""
@@ -572,10 +593,20 @@ def _cielo_reflejado(paquetes, crudas):
     return builder.build()
 
 
-def _reflejo_mojado(imagenes, clamps, clut_anims, tccs, nodos, eje_m, eje_kd, visibles):
+def _mascara_pavimento(im):
+    """Máscara con el dibujo del alfa del pavimento (charcos y juntas), con la misma respuesta a^0,85 que la media."""
+    a = np.asarray(im.convert("RGBA"))[..., 3] / 255
+    out = Image.new("RGBA", im.size, "white")
+    out.putalpha(Image.fromarray(np.rint(255 * a ** (1 / .85)).astype(np.uint8)))
+    return out
+
+
+def _reflejo_mojado(imagenes, clamps, clut_anims, tccs, nodos, eje_m, eje_kd, visibles, propios=None):
     """Ranuras 9 (escenario espejado bajo la calzada) y 13 (máscara de la calzada), como Marco Strada.
 
-    El peso de la máscara es el alfa de destino que deja Enthusia: el de la textura del pavimento TEST 0x250000."""
+    El peso de la máscara es el alfa de destino que deja Enthusia: el de la textura del pavimento TEST 0x250000.
+    `propios`: reflejos ya modelados bajo la calzada (`_reflejo_propio`), que van al espejo tal cual; con ellos la
+    máscara conserva el dibujo del alfa."""
     reflectantes = {estado_gs(dw8, 0x250000) for dw8 in (0, 0x44)}
     alfas = {}
     from marco_strada import mdls
@@ -589,9 +620,16 @@ def _reflejo_mojado(imagenes, clamps, clut_anims, tccs, nodos, eje_m, eje_kd, vi
                 base = eje_m[j, 5].reshape(-1, 3)
                 alto = puntos[:, 1].reshape(-1, 3) - base
                 calzada = (np.abs(alto) < .5).all(1) & (dist.reshape(-1, 3) < 14).all(1)
+                if propios is not None and clave[1] in reflectantes:
+                    # Peraltes de hasta 0,85 m y plazas mucho más anchas que la pista: sin esto, la máscara salía a parches.
+                    calzada = (np.abs(alto) < 1.2).all(1) & (dist.reshape(-1, 3) < 45).all(1)
                 for tri, es, h, ys in zip(tris, calzada, alto, base):
                     if es:
                         if clave[1] not in reflectantes:
+                            continue
+                        if propios is not None:
+                            mascara[celda][clave[0]].append([(v[0], v[1] + .018, v[2], v[3], v[4], 128, 128, 128, 128)
+                                                             for v in tri])
                             continue
                         if clave[0] not in alfas:  # 255 en la imagen = 128 en el GS
                             peso = np.asarray(imagenes[clave[0]].convert("RGBA"))[..., 3].mean() / 255
@@ -601,11 +639,29 @@ def _reflejo_mojado(imagenes, clamps, clut_anims, tccs, nodos, eje_m, eje_kd, vi
                                                   for v in tri])
                     elif h.max() > .5:
                         espejo[fase][celda][clave].append([(v[0], 2*y - v[1], *v[2:]) for v, y in zip(tri, ys)])
+    if propios:
+        espejo.append(propios)
     mundo = _construir_escena(*banco(imagenes.items(), clamps=clamps, clut_anims=clut_anims, tccs=tccs), espejo)
-    blanco = banco([(0, Image.new("RGBA", (8, 8), "white"))])
+    if propios is None:
+        blanco = banco([(0, Image.new("RGBA", (8, 8), "white"))])
+    else:
+        usadas = sorted({t for g in mascara.values() for t in g})
+        blanco = banco(((t, _mascara_pavimento(imagenes[t])) for t in usadas), clamps=clamps)
     # 10 y 14: sus listas de visibilidad.
     return {9: mdls(mundo), 10: visibles.vls0([c for f in espejo for c, g in f.items() if g]),
             13: mdls(construir(*blanco, mascara, mascara=True)), 14: visibles.vls0(list(mascara))}
+
+
+def _calcomania_sin_z(imagen, info, vertices):
+    """Sombra pintada (0x44, RGBA) cuyo alfa nunca llega al AREF con AFAIL = RGB_ONLY: en Enthusia
+    no escribe Z y se ve sobre todo el suelo dibujado antes. GT4R ordena las mezclas por textura y
+    por nodo, y las transiciones del terreno la tapaban a trozos (131: gs126 en s = 740-800)."""
+    dw10 = info["dw10"]
+    if info["dw8"] != 0x44 or not info["tcc"] or dw10 & 0x300F != 0x300B:
+        return False
+    alfa_tex = imagen.convert("RGBA").getextrema()[3][1] / 255
+    alfa_vtx = max(v[3][3] for v in vertices) / 128
+    return alfa_tex * alfa_vtx < ((dw10 >> 4) & 0xFF) / 128
 
 
 def escena(datos, *, entrada=113, copos=0.):
@@ -641,7 +697,9 @@ def escena(datos, *, entrada=113, copos=0.):
     paquetes_bg = list(con_pasadas(datos))
     _, largo_eje, cerrado, *_ = eje(datos)
     visibles = Visibilidad(datos, entrada, eje_m, largo_eje, cerrado)
-    mojada = _calzada_mojada(paquetes_bg, crudas, eje_m, eje_kd)
+    marco = entrada in MARCO_NOCHE
+    mojada = marco or _calzada_mojada(paquetes_bg, crudas, eje_m, eje_kd)
+    propios = defaultdict(dict) if marco else None  # reflejos ya modelados bajo la calzada
     cielo_bajo = []
     vertices_scroll = Counter()
     for _, vertices, _, pasadas in paquetes_bg:
@@ -651,7 +709,7 @@ def escena(datos, *, entrada=113, copos=0.):
     for offset, vertices, normales, pasadas in paquetes_bg:
         if not vertices or _en_rango(offset, sky_rng) or _en_rango(offset, refl_rng):
             continue
-        if mojada and _es_cielo_reflejado(vertices, pasadas[-1][1]):
+        if mojada and not marco and _es_cielo_reflejado(vertices, pasadas[-1][1]):
             cielo_bajo.append((vertices, pasadas[-1][0]))
             continue
         # Máscara de capas BG06 (bits 0..3): bit 0 = vista principal 1P de máximo detalle.
@@ -764,12 +822,21 @@ def escena(datos, *, entrada=113, copos=0.):
                 else:
                     fase, mezcla, estado = 2, True, estado_gs(dw8, dw10)
                     modo_tex = 1 if usar_dilatada else 0
+                    if _calcomania_sin_z(crudas[tex], info, vertices):
+                        fase = 3
                 # El tipo 3 combina dos ciclos independientes: desplazamiento y pulso.
                 indice = info.get("indice")
                 tipo, reg = animaciones.get(indice, (0, None))
                 scroll = scrolls.get(indice)
+                if marco and dw8 in ADITIVAS and not es_env:
+                    if movil is not None:
+                        # Haces del faro y focos giratorios: los modelos animados sí admiten la suma Cs·As + Cd.
+                        fase, mezcla, estado, modo_tex, tcc = 3, True, estado_gs(0x48, dw10), 0, info["tcc"]
+                    else:
+                        # Suma exacta con mezcla normal: con la luminancia solo en la textura, una luz tenue oscurecía.
+                        fase, mezcla, estado, modo_tex, tcc = 3, True, estado_gs(0x44, dw10), 4, 1
                 de_pantalla = (scroll and tipo == 2 and movil is None and copias is None and len(pasadas) == 1
-                               and moviles.es_pantalla(crudas[tex], info, *scroll, vertices_scroll[indice]))
+                               and (marco and tex == MAR_MARCO or moviles.es_pantalla(crudas[tex], info, *scroll, vertices_scroll[indice])))
                 if de_pantalla and dw8 == 0x48:
                     # Los modelos animados sí admiten la suma Cs·As + Cd.
                     fase, mezcla, estado, modo_tex, tcc = 3, True, estado_gs(0x48, dw10), 0, info["tcc"]
@@ -783,7 +850,11 @@ def escena(datos, *, entrada=113, copos=0.):
                 elif tipo in (1, 4, 9):
                     clave_tex = (*clave_tex, ("anim", reg, alfa_pulso))
                 if clave_tex not in imagenes_usadas:
-                    if modo_tex == 3:
+                    if modo_tex == 4:
+                        imagenes_usadas[clave_tex] = _variante_aditiva(
+                            crudas[tex] if info["tcc"] else Image.merge("RGBA", (*crudas[tex].convert("RGB").split(),
+                                                                                  Image.new("L", crudas[tex].size, 255))))
+                    elif modo_tex == 3:
                         imagenes_usadas[clave_tex] = _variante_resta(crudas[tex])
                     elif modo_tex == 2:
                         if tex not in luminancias:
@@ -813,6 +884,16 @@ def escena(datos, *, entrada=113, copos=0.):
                     elif entrada == 114 and tex == 234 and modo_tex != 2:
                         # Lago exterior (351): sin registro de animación en BG06.
                         clut_usados[clave_tex] = _crear_clut_scroll_agua(im, frame_secs=0.220)
+                if marco and tex == MAR_MARCO:
+                    # Enthusia funde el rizado con la niebla antes de sumarlo: el mar se aclara a lo lejos. GT4R apaga
+                    # la niebla de las capas que suman: se la da una base del color de borrado, sin escribir Z.
+                    clave_mar = (FONDO_CIELO, 1, 0, 0)
+                    imagenes_usadas[clave_mar] = Image.new("RGBA", (8, 8), "white")
+                    clamps_usados[clave_mar], tccs_usados[clave_mar] = 0, 1
+                    c = color_borrado(datos)
+                    base = [(*v[1], .5, .5, *c, 128) for v in vertices]
+                    nodos[2][nodo_bg].setdefault((clave_mar, estado_gs(0x44, dw10), True, False), []).extend(
+                        tuple(base[k-2:k+1]) for k in range(2, len(base)) if not vertices[k][0] & 0x8000)
                 tira = []
                 paridad = 0
                 for k, (flag, xyz, (u, v), (r, g, b, a)) in enumerate(vertices):
@@ -820,6 +901,8 @@ def escena(datos, *, entrada=113, copos=0.):
                     if modo_tex == 3:
                         r, g, b, a = 128, 128, 128, min(128, round((0.299*r + 0.587*g + 0.114*b)))
                     tira.append((*xyz, u/512, v/512, r, g, b, a if mezcla else 128, *extra))
+                    if modo_tex == 4:
+                        tira[-1] = _vertice_aditivo(tira[-1])
                     if flag & 0x8000:
                         paridad = 0
                         continue
@@ -849,6 +932,8 @@ def escena(datos, *, entrada=113, copos=0.):
                         if (indice, nodo_bg) not in pantallas:
                             pantallas[indice, nodo_bg] = moviles.pantalla(*scroll, nodo_bg)
                         grupo = pantallas[indice, nodo_bg].fases[f]
+                    elif marco and _reflejo_propio(info):
+                        grupo = propios[nodo_bg]
                     else:
                         grupo = nodos[f][nodo_bg] if movil is None else movil.fases[f]
                     grupo.setdefault((clave_tex, estado, mezcla and not opaco, es_env), []).append((a0, b0, c0))
@@ -867,7 +952,8 @@ def escena(datos, *, entrada=113, copos=0.):
     )
     mojado = {}
     if mojada:
-        mojado = _reflejo_mojado(imagenes_usadas, clamps_usados, clut_usados, tccs_usados, nodos, eje_m, eje_kd, visibles)
+        mojado = _reflejo_mojado(imagenes_usadas, clamps_usados, clut_usados, tccs_usados, nodos, eje_m, eje_kd, visibles,
+                                 propios)
         if cielo_bajo:
             from marco_strada import mdls
             mojado[50] = mdls(_cielo_reflejado(cielo_bajo, crudas))
@@ -953,25 +1039,43 @@ def construir(builder, materiales, nodos, *, mascara=False, aditivos=()):
     return builder.build()
 
 
-SUAVIZADO_LINEA = 30.0           # m de la media móvil de las líneas 1 y 2
 SEPARACION_ADELANTAMIENTO = 2.5  # m a cada lado de la trazada para las líneas 1 y 2
+SUAVIZADO_LINEA = 30.0           # m de la media móvil de las líneas 1 y 2
 MARGEN_BORDE = 1.5               # m que se dejan hasta el borde de la sección
 
+
+# Marco Strada mojado: {entrada: (m entre la trazada y sus arcos, % de velocidad en curva)}; el resto, como en nieve. Hacen
+# falta las dos cosas: con 0,4 m, la galería y la derecha de s = 520 eran un solo arco de 77 m y todos daban en el muro en
+# cada vuelta, con cualquier piloto.
+IA_MARCO_NOCHE = {120: (.3, 85), 171: (.2, 75)}
 
 CURVA_NIEVE, DIRECCION_NIEVE = 75, 40  # % de velocidad en curva (byte 1) y respuesta de la dirección (byte 3)
 
 
-def pilotos_nieve(ad):
-    """Los cuatro conjuntos de pilotos para nieve, a partir del `crs/icerace.ad` (Ice Arena) del propio GT4 del usuario.
+def _conjuntos_icerace(ad):
+    """Los cuatro conjuntos de pilotos del `crs/icerace.ad` (Ice Arena) del propio GT4 del usuario, ranuras 2 a 5."""
+    res = []
+    for ranura in struct.unpack_from("<6I", ad)[2:]:
+        if not ranura or ranura + 0x80 > len(ad):
+            raise ValueError("El .ad no trae conjuntos de pilotos (se espera crs/icerace.ad)")
+        res.append(bytearray(ad[ranura:ranura + 34]).ljust(0x80, b"\0"))  # el resto, a cero, como se probó
+    return res
+
+
+def pilotos_lentos(ad, curva=CURVA_NIEVE):
+    """Pilotos para nieve o mojado: el segundo conjunto de Ice Arena con otra velocidad en curva y dirección.
 
     Con los internos de GT4R, los rivales entraban a 100 km/h en la primera curva de la 119 y se abrían contra la valla.
     """
-    ranura = struct.unpack_from("<32I", ad)[3]  # segundo conjunto
-    if not ranura or ranura + 0x80 > len(ad):
-        raise ValueError("El .ad no trae conjuntos de pilotos (se espera crs/icerace.ad)")
-    conjunto = bytearray(ad[ranura:ranura + 34]).ljust(0x80, b"\0")  # el resto, a cero, como se probó
-    conjunto[1], conjunto[3] = CURVA_NIEVE, DIRECCION_NIEVE
+    conjunto = _conjuntos_icerace(ad)[1]
+    conjunto[1], conjunto[3] = curva, DIRECCION_NIEVE
     return [bytes(conjunto)] * 4
+
+
+def pilotos_tierra(ad):
+    """Pilotos para tierra: los cuatro de Ice Arena. Con los internos la IA corre más lenta en 130 y 131 y suele tocar
+    más el muro."""
+    return [bytes(c) for c in _conjuntos_icerace(ad)]
 
 
 AGARRE_CRESTA = 1.2  # g laterales con los que GT4R calcula las curvas en asfalto (y también en nieve)
@@ -1014,7 +1118,28 @@ def _frenar_en_crestas(pts, wps, s, largo):
     return res
 
 
-def lineas_ia(datos, wps, s, n, largo):
+def _bajo_puentes(wps, s, largo, secciones, lateral, holgura=1.5):
+    """Índices de `wps` cuyo punto de la línea (a `lateral` m del eje) tiene otro tramo de la pista por encima. GT4R
+    busca la carretera de cada punto desde arriba (`course_distance`): bajo un puente le da la distancia del puente, el
+    coche se va al muro y se anulan las líneas de adelantamiento (131: s = 580 cruza sobre el túnel de s = 827)."""
+    P, Q = (np.array([w[k] for w in wps]) for k in "PQ")
+    minimo, maximo = (np.array([f(p[0] for p in sec) for sec in secciones]) for f in (min, max))
+    s = np.asarray(s)
+    medio = float(np.median(np.diff(s))) / 2
+    res = set()
+    for i in range(len(P)):
+        ds = np.abs(s - s[i])
+        if s[-1] < largo:
+            ds = np.minimum(ds, largo - ds)
+        d = P[i] + Q[i] * lateral[i] - P
+        lado = d[:, 0] * Q[:, 0] + d[:, 2] * Q[:, 2]
+        frente = np.abs(d[:, 0] * Q[:, 2] - d[:, 2] * Q[:, 0])
+        if ((ds > 60) & (d[:, 1] < -2) & (frente < medio + holgura) & (lado > minimo - holgura) & (lado < maximo + holgura)).any():
+            res.add(i)
+    return res
+
+
+def lineas_ia(datos, wps, s, n, largo, tol=R.SIMPLE_TOL):
     """Líneas de la IA en nomenclatura nativa de GT4 (índices 1..7):
       - línea 1: adelantamiento por la derecha
       - línea 2: adelantamiento por la izquierda
@@ -1030,10 +1155,11 @@ def lineas_ia(datos, wps, s, n, largo):
         # puede dejar el primer punto justo detrás de la puerta cero: GT4 le
         # asigna casi una vuelta y las distancias de la línea dejan de crecer.
         cerrado = s[-1] < largo
+        vetados = _bajo_puentes(wps, s, largo, secciones, desplazamientos)
         inicio = s[1] if cerrado else 0.
         lineas = [dict(w, path=(float(d),), score=(0., x - inicio))
                   for w, d, x in zip(wps, desplazamientos, s)]
-        pts = R.build_simple_points_raw(lineas, n, largo, cerrado=cerrado)[0]
+        pts = R.build_simple_points_raw(lineas, n, largo, tol=tol, cerrado=cerrado, vetados=vetados)[0]
         if inicio and pts[-1][3] == 0:
             # Al empezar en la muestra 1, la única muestra del segmento 0
             # que puede cerrar la línea es la 0, justo en meta. GT4 puede
@@ -1043,15 +1169,15 @@ def lineas_ia(datos, wps, s, n, largo):
             xyz = np.array([w["P"] for w in wps]) + np.array([w["Q"] for w in wps]) * desplazamientos[:, None]
             medios = (xyz + np.roll(xyz, 1, axis=0)) / 2
             lineas = [dict(w, P=tuple(p), path=(0.,)) for w, p in zip(lineas, medios)]
-            pts = R.build_simple_points_raw(lineas, n, largo)[0]
-        return pts if _circuito_nevado(datos) else _frenar_en_crestas(pts, wps, s, largo)  # en nieve, pilotos_nieve()
+            pts = R.build_simple_points_raw(lineas, n, largo, tol=tol, vetados=vetados)[0]
+        return pts if _circuito_nevado(datos) else _frenar_en_crestas(pts, wps, s, largo)  # en nieve, pilotos_lentos()
 
+    secciones = list(laterales(datos, s))
     rl = linea_carrera(datos)
     if rl is None:
         eje_pts = puntos(np.zeros(n))
         return [eje_pts, eje_pts, None, None, None, eje_pts, None]
     derecha = -np.array([rl(x) for x in s])
-    secciones = list(laterales(datos, s))
     minimo = np.array([min(p[0] for p in sec) for sec in secciones]) + MARGEN_BORDE
     maximo = np.array([max(p[0] for p in sec) for sec in secciones]) - MARGEN_BORDE
     principal = puntos(derecha)
@@ -1184,7 +1310,7 @@ MAX_FILAS_RNW4 = 2000
 
 
 def carretera(datos, *, invertir_filas=False, sectores=None, salida_meta=None, galeria=False, entrada=None,
-              tierra=False, superficie=None, cuenta_superficies=None, cuenta_materiales=None, pianos=None, pilotos=None):
+              tierra=False, superficie=None, cuenta_superficies=None, cuenta_materiales=None, pianos=None, pilotos=None, margen_tierra=True):
     """RNW4, IA y mapa. Con el eje abierto (Dragon Range) la carretera es punto a punto: `salida_meta` da la línea
     de salida y la meta (m) del ELF, que van a la cabecera RNW4 (+0x18, +0x1C)."""
     muestras, largo, cerrado, error = eje(datos)
@@ -1264,10 +1390,11 @@ def carretera(datos, *, invertir_filas=False, sectores=None, salida_meta=None, g
     anchos = None if pianos is None else _anchos_piano(pianos, dist, desplazamiento, perfiles)
     road = carretera_gt4.carretera(largo, centros, normales, dist, slots, perfiles,
                                    sectores=cortes, luz_s=luz,
-                                   tuneles=tuneles, abierto=abierto, tierra=tierra, superficie=superficie,
+                                   tuneles=tuneles, abierto=abierto, tierra=tierra, superficie=superficie, margen_tierra=margen_tierra,
                                    pianos=anchos, obstaculos=obstaculos(datos), cuenta_superficies=cuenta_superficies, cuenta_materiales=cuenta_materiales,
                                    salida=salida_meta[0] if abierto else 0.0, meta=salida_meta[1] if abierto else 0.0)
-    lineas = lineas_ia(datos, wps, s, n, largo)
+    tolerancia = IA_MARCO_NOCHE.get(entrada, (R.SIMPLE_TOL,))[0]
+    lineas = lineas_ia(datos, wps, s, n, largo, tol=tolerancia)
     lineas_fijas = [
         [G.ai_point(x, z, seg, h, rad, brake_adjust=ba, speed_adjust=sa)
          for (_k, x, z, seg, rad, h, ba, sa) in pts] if pts else None
@@ -1644,6 +1771,16 @@ def _circuito_suelto(datos, csl, tabla):
     return bool(np.isin(clases, (TIERRA, NIEVE)).mean() >= .15)
 
 
+_FIRMES = (ASFALTO, CALLE_LENTO, AGARRE_ALTO)
+
+
+def _circuito_de_tierra(datos, csl, tabla):
+    """Circuito suelto con más tierra que nieve en el eje (130, 131, 154 y sus inversos; Wintertraum, no)."""
+    m = np.asarray(eje(datos)[0])
+    clases = [clase_superficie(tabla[i] if i >= 0 else None, i) for i in csl(m[:, [1, 5, 2]])]
+    return clases.count(TIERRA) > clases.count(NIEVE)
+
+
 def _anchos_piano(csl, dist, desplazamiento, perfiles):
     """(izquierdo, derecho) m de piano por fuera de cada borde de la pista (0 sin piano), para que la carretera
     ponga ahí una columna de celdas: con el margen en tercios iguales, un piano de 0,7 m no cae en ningún centro."""
@@ -1678,15 +1815,11 @@ def generar(iso, plantilla, destino, *, entrada=113, etiqueta="enth_autumn_hill"
     if destino.exists():
         raise FileExistsError(destino)
     datos = Enthusia(iso).read(entrada)
-    pilotos = None
-    if _circuito_nevado(datos):
-        if icerace is None:
-            print("AVISO: circuito nevado sin --pilotos-nieve: los rivales entrarán demasiado rápido en las curvas", file=sys.stderr)
-        else:
-            pilotos = pilotos_nieve(icerace.read_bytes())
     # auto: superficie por celda de RNW4 según las franjas del CSL (la que lee el juego para cada rueda), o, si el
     # circuito no las trae, según las texturas de la escena (Superficies); asfalto, tierra o nieve: todo el circuito.
     indices = {}  # celdas por índice de Enthusia (antes de limpiarlas)
+    pilotos, de_tierra = None, False  # None: los internos de GT4R
+    icerace = icerace.read_bytes() if icerace else None
     pianos = None  # las franjas del CSL, en los circuitos de asfalto: pianos, césped y grava propios
     if superficie == "auto":
         _csl = SuperficiesCSL(datos)
@@ -1695,6 +1828,11 @@ def generar(iso, plantilla, destino, *, entrada=113, etiqueta="enth_autumn_hill"
             tabla = tabla_superficies_elf(iso)
             asfalto = not _circuito_suelto(datos, _csl, tabla)
             pianos = _csl if asfalto else None
+            # Circuitos de tierra: el firme duro de Enthusia (0x04, 98 %, en el centro de la cueva de 130/180 y en
+            # 75 m de 131/181) y las celdas sin franja salían como asfalto (material 0 o 1), con agarre y sonido de
+            # asfalto en GT4R. Pasan a tierra si la textura de la escena es tierra; si no, se quedan como están.
+            _tex = Superficies(datos) if not asfalto and _circuito_de_tierra(datos, _csl, tabla) else None
+            de_tierra = _tex is not None
 
             def por_celda(pts):
                 idx = _csl(pts)
@@ -1702,7 +1840,12 @@ def generar(iso, plantilla, destino, *, entrada=113, etiqueta="enth_autumn_hill"
                     indices[int(i)] = indices.get(int(i), 0) + 1
                 # Con lluvia, la clase es la de la superficie seca: el agarre mojado lo pone GT4R (road = wet).
                 idx = [SECA_DE_MOJADA.get(int(i), int(i)) for i in idx]
-                return np.array([clase_superficie(tabla[i] if i >= 0 else None, i, asfalto) for i in idx], int)
+                clases = np.array([clase_superficie(tabla[i] if i >= 0 else None, i, asfalto) for i in idx], int)
+                if _tex is not None:
+                    firme = np.isin(clases, _FIRMES)
+                    if firme.any():
+                        clases[np.flatnonzero(firme)[np.asarray(_tex(np.asarray(pts)[firme])) == TIERRA]] = TIERRA
+                return clases
         else:
             # Reserva por textura. La nieve detectada se queda en asfalto (agarre de Enthusia, ver clase_superficie).
             _sup = Superficies(datos)
@@ -1732,12 +1875,19 @@ def generar(iso, plantilla, destino, *, entrada=113, etiqueta="enth_autumn_hill"
         struct.pack_into("<3I", env, 0xc24, 256, 128, 2)
         # Compuesto a intensidad completa (Cs·Ad): la plantilla lo deja a la mitad.
         struct.pack_into("<4f", env, 0xc10, 1., 1., 1., 1.)
+    nevado = _circuito_nevado(datos)
+    if (nevado or de_tierra or entrada in IA_MARCO_NOCHE) and icerace is None:
+        print("AVISO: circuito de nieve, tierra o mojado sin --pilotos-icerace: los rivales tocarán más el muro", file=sys.stderr)
+    elif nevado or entrada in IA_MARCO_NOCHE:
+        pilotos = pilotos_lentos(icerace, IA_MARCO_NOCHE.get(entrada, (None, CURVA_NIEVE))[1])
+    elif de_tierra:
+        pilotos = pilotos_tierra(icerace)
     cortes = sectores_elf(iso, indice_elf) if indice_elf is not None else []
     salida_meta = salida_meta_elf(iso, indice_elf) if indice_elf is not None else None
     abierto = not eje(datos)[2]
-    road, ai, ad, mapa = carretera(datos, sectores=cortes, salida_meta=salida_meta,
+    road, ai, ad, mapa = carretera(datos, sectores=cortes, salida_meta=salida_meta, pilotos=pilotos,
                                    galeria=entrada == 121, entrada=entrada, superficie=por_celda,
-                                   cuenta_superficies=cuenta, cuenta_materiales=materiales, pianos=pianos, pilotos=pilotos)
+                                   cuenta_superficies=cuenta, cuenta_materiales=materiales, pianos=pianos, margen_tierra=not de_tierra)
     total = cuenta.sum() or 1
     if indices:
         n_idx = sum(indices.values())
@@ -1812,8 +1962,10 @@ if __name__ == "__main__":
                              "CSL (o las texturas de la escena si no las hay)")
     parser.add_argument("--copos", type=float, help="Nieve que cae, en copos/m³ (0: sin copos; por defecto, "
                         f"{nevada.DENSIDAD} en los circuitos nevados y ninguno en el resto)")
-    parser.add_argument("--pilotos-nieve", type=Path, help="crs/icerace.ad extraído de tu GT4: pilotos para los circuitos nevados")
+    parser.add_argument("--pilotos-icerace", "--pilotos-nieve", type=Path, dest="icerace",
+                        help="crs/icerace.ad extraído de tu GT4: pilotos para los circuitos de nieve, tierra y Marco Strada mojado")
     args = parser.parse_args()
-    generar(args.iso, args.plantilla, args.destino,
-            entrada=args.entrada, etiqueta=args.etiqueta, nombre=args.nombre, indice_elf=args.indice_elf,
-            superficie=args.superficie, copos=args.copos, icerace=args.pilotos_nieve)
+    from agrupar_mods import exportar_circuito
+    exportar_circuito(generar, args.iso, args.plantilla, args.destino, args.etiqueta,
+                      entrada=args.entrada, etiqueta=args.etiqueta, nombre=args.nombre, indice_elf=args.indice_elf,
+                      superficie=args.superficie, copos=args.copos, icerace=args.icerace)
