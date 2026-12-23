@@ -11,6 +11,7 @@ from PIL import Image
 from scipy.spatial import cKDTree
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "enthusia/tools"))
+import autumn_hill
 import trazados
 from autumn_hill import (ADOQUIN_MOJADO, ASFALTO, NIEVE, SECA_DE_MOJADA, TIERRA, _cortina_bruma, _luz_diurna_coches,
                          clase_superficie, sol_cep, tipo_textura)
@@ -214,6 +215,45 @@ class ObstacleTests(unittest.TestCase):
         for x, z in post:
             self.assertAlmostEqual(math.hypot(x - 5, z - 7), 0.25)
         self.assertEqual({(round(x), round(z)) for x, z in box}, {(2, 1), (-2, 1), (-2, -1), (2, -1)})
+
+
+
+class DriverTests(unittest.TestCase):
+    def crest(self, height):
+        """200 m of road with one 100 m radius arc, on a parabolic crest."""
+        s = np.arange(0, 200, 5.0)
+        wps = [{"P": (0.0, height * (1 - ((x - 100) / 100) ** 2), float(x))} for x in s]
+        pts = [(0, 0.0, 0.0, 0, 0.0, 0.0, 0, 0), (1, 0.0, 80.0, 80 // 5 // autumn_hill.R.SEG_WP, 100.0, 0.0, 0, 0),
+               (0, 0.0, 120.0, 120 // 5 // autumn_hill.R.SEG_WP, 0.0, 0.0, 0, 0)]
+        return autumn_hill._frenar_en_crestas(pts, wps, s, 195.0)
+
+    def test_flat_corner_is_unchanged(self):
+        self.assertEqual([p[6:] for p in self.crest(0.0)], [(0, 0)] * 3)
+
+    def test_crest_lowers_speed_and_brakes_earlier(self):
+        points = self.crest(20.0)
+        # k = 2 * 20 / 100**2 = 0.004: sqrt(11.76 / (0.01 + 1.2 * 0.004)) - sqrt(1176) = -6.1 m/s = -22 km/h
+        self.assertEqual(points[1][6:], (autumn_hill.FRENADA_CRESTA, -22))
+        self.assertEqual(points[0][6:], (0, 0))
+
+    def test_snow_drivers_come_from_the_given_file(self):
+        ad = bytearray(0x180)
+        struct.pack_into("<I", ad, 12, 0x100)
+        ad[0x100:0x100 + 34] = bytes(range(1, 35))
+        sets = autumn_hill.pilotos_nieve(bytes(ad))
+        self.assertEqual(len(sets), 4)
+        self.assertEqual((len(sets[0]), sets[0][0], sets[0][1], sets[0][2], sets[0][3], sets[0][33]), (0x80, 1, 75, 3, 40, 34))
+        with self.assertRaises(ValueError):
+            autumn_hill.pilotos_nieve(bytes(0x80))
+
+
+class OpenLineTests(unittest.TestCase):
+    def test_open_line_never_mixes_its_ends(self):
+        n = 60
+        wps = [{"P": (0.0, 0.0, 5.0 * i), "Q": (1.0, 0.0, 0.0), "path": (0.0,), "score": (0.0, 5.0 * i)} for i in range(n)]
+        points = autumn_hill.R.build_simple_points_raw(wps, n, 295.0, cerrado=False)[0]
+        self.assertAlmostEqual(points[0][2], 0.0)
+        self.assertAlmostEqual(points[-1][2], 5.0 * (n - 2 * autumn_hill.R.SEG_WP - 1))
 
 
 if __name__ == "__main__":

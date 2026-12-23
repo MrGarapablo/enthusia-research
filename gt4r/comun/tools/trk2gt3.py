@@ -83,17 +83,29 @@ def segment_track(points, tol=SIMPLE_TOL, min_run=SIMPLE_MIN_RUN):
         start = e
     return segs
 
-def build_simple_points_raw(main_wp, n, lap, tol=SIMPLE_TOL):
+def build_simple_points_raw(main_wp, n, lap, tol=SIMPLE_TOL, cerrado=True):
     """Segmenta la trazada suavizada y devuelve una lista de tuplas en coma flotante
     `(kind, x, z, seg, radius, heading, brake_adjust, speed_adjust)` (sin cuantizar a 1/4096),
-    con centro y tangente exactos para cada arco. Devuelve `(pts, n_puntos, n_arcos)`."""
+    con centro y tangente exactos para cada arco. Devuelve `(pts, n_puntos, n_arcos)`.
+    Con `cerrado=False` (punto a punto) no se mezclan ni se unen la salida y el final."""
     raw = [(w['P'][0] + w['Q'][0] * w['path'][0], w['P'][2] + w['Q'][2] * w['path'][0]) for w in main_wp]
     smooth = [(sum(raw[(i + j) % n][0] for j in range(-2, 3)) / 5, sum(raw[(i + j) % n][1] for j in range(-2, 3)) / 5)
               for i in range(n)]
-    dists = [w['score'][1] % lap for w in main_wp]
-    k0 = min(range(n), key=lambda i: dists[i])
-    order = list(range(k0, n)) + list(range(0, k0))
-    pts_ord = [smooth[i] for i in order] + [smooth[order[0]]]  # cierra el círculo con una copia
+    if cerrado:
+        dists = [w['score'][1] % lap for w in main_wp]
+        k0 = min(range(n), key=lambda i: dists[i])
+        order = list(range(k0, n)) + list(range(0, k0))
+        pts_ord = [smooth[i] for i in order] + [smooth[order[0]]]  # cierra el círculo con una copia
+    else:
+        # La media de 5 muestras se estrecha en los extremos: nunca toma puntos del otro cabo.
+        for i in (0, 1, n - 2, n - 1):
+            m = min(i, n - 1 - i)
+            v = raw[i - m:i + m + 1]
+            smooth[i] = (sum(p[0] for p in v) / len(v), sum(p[1] for p in v) / len(v))
+        # Terminar dos segmentos antes del borde: en los últimos metros GT4R no encuentra tramo de carretera, da
+        # distancia 0 al punto y `CourseLines::place` toma siempre el tramo del último punto al primero.
+        order = list(range(n - 2 * SEG_WP))
+        pts_ord = [smooth[i] for i in order]
     segs = segment_track(pts_ord, tol=tol)
 
     def seg_field(i):
@@ -135,6 +147,10 @@ def build_simple_points_raw(main_wp, n, lap, tol=SIMPLE_TOL):
         out.append((kind, x, z, seg_field(s), radius, h, 0, 0))
         if radius:
             arcs += 1
+    if not cerrado:
+        # El último tramo termina en su propio punto, no en el primero.
+        (xa, za), (x, z) = pts_ord[-2:]
+        out.append((0, x, z, seg_field(len(order) - 1), 0.0, math.atan2(-(x - xa), -(z - za)), 0, 0))
     return out, len(out), arcs
 
 HAVE_MAGICK = shutil.which('magick') is not None

@@ -953,8 +953,65 @@ def construir(builder, materiales, nodos, *, mascara=False, aditivos=()):
     return builder.build()
 
 
+SUAVIZADO_LINEA = 30.0           # m de la media móvil de las líneas 1 y 2
 SEPARACION_ADELANTAMIENTO = 2.5  # m a cada lado de la trazada para las líneas 1 y 2
 MARGEN_BORDE = 1.5               # m que se dejan hasta el borde de la sección
+
+
+CURVA_NIEVE, DIRECCION_NIEVE = 75, 40  # % de velocidad en curva (byte 1) y respuesta de la dirección (byte 3)
+
+
+def pilotos_nieve(ad):
+    """Los cuatro conjuntos de pilotos para nieve, a partir del `crs/icerace.ad` (Ice Arena) del propio GT4 del usuario.
+
+    Con los internos de GT4R, los rivales entraban a 100 km/h en la primera curva de la 119 y se abrían contra la valla.
+    """
+    ranura = struct.unpack_from("<32I", ad)[3]  # segundo conjunto
+    if not ranura or ranura + 0x80 > len(ad):
+        raise ValueError("El .ad no trae conjuntos de pilotos (se espera crs/icerace.ad)")
+    conjunto = bytearray(ad[ranura:ranura + 34]).ljust(0x80, b"\0")  # el resto, a cero, como se probó
+    conjunto[1], conjunto[3] = CURVA_NIEVE, DIRECCION_NIEVE
+    return [bytes(conjunto)] * 4
+
+
+AGARRE_CRESTA = 1.2  # g laterales con los que GT4R calcula las curvas en asfalto (y también en nieve)
+FRENADA_CRESTA = 50  # % más de distancia de frenada en esas curvas: se frena ya sobre la cresta, con las ruedas descargadas
+
+
+def _frenar_en_crestas(pts, wps, s, largo):
+    """Baja la velocidad de las curvas que coronan una cuesta con el ajuste por punto de GT4 (km/h).
+
+    GT4R calcula la curva como si fuera llana. En una cresta de curvatura k el coche se aligera v²·k: el límite pasa de
+    v² = a·R a v² = a / (1/R + a·k/g). En la 177 (s = 2620, tras un 23 % de subida) entraban a 126 km/h y se empotraban.
+    La frenada también se alarga (FRENADA_CRESTA): el Cizeta V16T llegaba a 113 km/h queriendo 90 y se quedaba atrapado.
+    """
+    n, cerrado = len(wps), s[-1] < largo
+    y = np.array([w["P"][1] for w in wps])
+    paso = float(np.median(np.diff(s)))
+    m = max(1, round(15 / paso))  # curvatura sobre 30 m
+    i = np.arange(n)
+    ant, sig = (np.roll(i, m), np.roll(i, -m)) if cerrado else (np.clip(i - m, 0, n - 1), np.clip(i + m, 0, n - 1))
+    cresta = np.maximum(0, (2 * y - y[ant] - y[sig]) / (m * paso) ** 2)
+    if not cerrado:
+        cresta[:m] = cresta[-m:] = 0
+    xz = np.array([(w["P"][0], w["P"][2]) for w in wps])
+    indices = []
+    for p in pts:
+        # El segmento del punto evita confundir tramos que se cruzan a distinta altura.
+        cerca = np.arange(p[3] * R.SEG_WP - 2, (p[3] + 1) * R.SEG_WP + 2) % n
+        indices.append(int(cerca[np.argmin(np.hypot(*(xz[cerca] - (p[1], p[2])).T))]))
+    res, a = [], AGARRE_CRESTA * 9.8
+    for j, p in enumerate(pts):
+        if p[0] and p[4]:
+            fin = indices[(j + 1) % len(pts)]
+            tramo = np.arange(indices[j], fin + (n if fin < indices[j] else 0) + 1) % n
+            radio, k = abs(p[4]), float(cresta[tramo].max())
+            llano = min(math.sqrt(a * radio), 250 / 3.6)
+            ajuste = round((min(llano, math.sqrt(a / (1 / radio + a * k / 9.8))) - llano) * 3.6)
+            if ajuste <= -5:
+                p = (*p[:6], FRENADA_CRESTA, max(-100, ajuste))
+        res.append(p)
+    return res
 
 
 def lineas_ia(datos, wps, s, n, largo):
@@ -972,10 +1029,11 @@ def lineas_ia(datos, wps, s, n, largo):
         # En circuitos cerrados, empezar una muestra después de meta. El suavizado
         # puede dejar el primer punto justo detrás de la puerta cero: GT4 le
         # asigna casi una vuelta y las distancias de la línea dejan de crecer.
-        inicio = s[1] if s[-1] < largo else 0.
+        cerrado = s[-1] < largo
+        inicio = s[1] if cerrado else 0.
         lineas = [dict(w, path=(float(d),), score=(0., x - inicio))
                   for w, d, x in zip(wps, desplazamientos, s)]
-        pts = R.build_simple_points_raw(lineas, n, largo)[0]
+        pts = R.build_simple_points_raw(lineas, n, largo, cerrado=cerrado)[0]
         if inicio and pts[-1][3] == 0:
             # Al empezar en la muestra 1, la única muestra del segmento 0
             # que puede cerrar la línea es la 0, justo en meta. GT4 puede
@@ -986,7 +1044,7 @@ def lineas_ia(datos, wps, s, n, largo):
             medios = (xyz + np.roll(xyz, 1, axis=0)) / 2
             lineas = [dict(w, P=tuple(p), path=(0.,)) for w, p in zip(lineas, medios)]
             pts = R.build_simple_points_raw(lineas, n, largo)[0]
-        return pts
+        return pts if _circuito_nevado(datos) else _frenar_en_crestas(pts, wps, s, largo)  # en nieve, pilotos_nieve()
 
     rl = linea_carrera(datos)
     if rl is None:
@@ -998,8 +1056,18 @@ def lineas_ia(datos, wps, s, n, largo):
     maximo = np.array([max(p[0] for p in sec) for sec in secciones]) - MARGEN_BORDE
     principal = puntos(derecha)
     pasos_s = np.diff(s, append=largo + s[0]) if s[-1] < largo else np.diff(s, append=2 * s[-1] - s[-2])
-    d_der = np.clip(suavizar_lateral(np.clip(derecha + SEPARACION_ADELANTAMIENTO, minimo, maximo), pasos_s), minimo, maximo)
-    d_izq = np.clip(suavizar_lateral(np.clip(derecha - SEPARACION_ADELANTAMIENTO, minimo, maximo), pasos_s), minimo, maximo)
+
+    def adelantamiento(separacion):
+        # El recorte contra el borde deja esquinas: en la primera curva de la 119 salía un arco de 23 m donde la
+        # trazada tiene 67, y los coches que la tomaban frenaban a 52 km/h. Una media móvil de SUAVIZADO_LINEA m las
+        # redondea.
+        d = np.array(suavizar_lateral(np.clip(derecha + separacion, minimo, maximo), pasos_s))
+        m = max(1, round(SUAVIZADO_LINEA / 2 / float(np.mean(pasos_s))))
+        for _ in range(2):
+            d = np.mean([np.roll(d, k) if s[-1] < largo else d[np.clip(np.arange(n) - k, 0, n - 1)] for k in range(-m, m + 1)], axis=0)
+        return np.clip(d, minimo, maximo)
+
+    d_der, d_izq = adelantamiento(SEPARACION_ADELANTAMIENTO), adelantamiento(-SEPARACION_ADELANTAMIENTO)
     lado_derecho = puntos(d_der)
     lado_izquierdo = puntos(d_izq)
     return [lado_derecho, lado_izquierdo, None, None, None, principal, None]
@@ -1116,7 +1184,7 @@ MAX_FILAS_RNW4 = 2000
 
 
 def carretera(datos, *, invertir_filas=False, sectores=None, salida_meta=None, galeria=False, entrada=None,
-              tierra=False, superficie=None, cuenta_superficies=None, cuenta_materiales=None, pianos=None):
+              tierra=False, superficie=None, cuenta_superficies=None, cuenta_materiales=None, pianos=None, pilotos=None):
     """RNW4, IA y mapa. Con el eje abierto (Dragon Range) la carretera es punto a punto: `salida_meta` da la línea
     de salida y la meta (m) del ELF, que van a la cabecera RNW4 (+0x18, +0x1C)."""
     muestras, largo, cerrado, error = eje(datos)
@@ -1206,7 +1274,7 @@ def carretera(datos, *, invertir_filas=False, sectores=None, salida_meta=None, g
         for pts in lineas
     ]
     ai = G.ai_lines(lineas_fijas)
-    ad = G.ai_ad(lineas)
+    ad = G.ai_ad(lineas, pilotos)
     mapa = R.course_map([(x, z) for x, _, z in (mapa_p if abierto else [*mapa_p, mapa_p[0]])])
     return road, ai, ad, mapa
 
@@ -1606,10 +1674,16 @@ def _circuito_nevado(datos):
 
 
 def generar(iso, plantilla, destino, *, entrada=113, etiqueta="enth_autumn_hill",
-            nombre="Autumn Hill", indice_elf=1, superficie="auto", copos=None):
+            nombre="Autumn Hill", indice_elf=1, superficie="auto", copos=None, icerace=None):
     if destino.exists():
         raise FileExistsError(destino)
     datos = Enthusia(iso).read(entrada)
+    pilotos = None
+    if _circuito_nevado(datos):
+        if icerace is None:
+            print("AVISO: circuito nevado sin --pilotos-nieve: los rivales entrarán demasiado rápido en las curvas", file=sys.stderr)
+        else:
+            pilotos = pilotos_nieve(icerace.read_bytes())
     # auto: superficie por celda de RNW4 según las franjas del CSL (la que lee el juego para cada rueda), o, si el
     # circuito no las trae, según las texturas de la escena (Superficies); asfalto, tierra o nieve: todo el circuito.
     indices = {}  # celdas por índice de Enthusia (antes de limpiarlas)
@@ -1663,7 +1737,7 @@ def generar(iso, plantilla, destino, *, entrada=113, etiqueta="enth_autumn_hill"
     abierto = not eje(datos)[2]
     road, ai, ad, mapa = carretera(datos, sectores=cortes, salida_meta=salida_meta,
                                    galeria=entrada == 121, entrada=entrada, superficie=por_celda,
-                                   cuenta_superficies=cuenta, cuenta_materiales=materiales, pianos=pianos)
+                                   cuenta_superficies=cuenta, cuenta_materiales=materiales, pianos=pianos, pilotos=pilotos)
     total = cuenta.sum() or 1
     if indices:
         n_idx = sum(indices.values())
@@ -1738,7 +1812,8 @@ if __name__ == "__main__":
                              "CSL (o las texturas de la escena si no las hay)")
     parser.add_argument("--copos", type=float, help="Nieve que cae, en copos/m³ (0: sin copos; por defecto, "
                         f"{nevada.DENSIDAD} en los circuitos nevados y ninguno en el resto)")
+    parser.add_argument("--pilotos-nieve", type=Path, help="crs/icerace.ad extraído de tu GT4: pilotos para los circuitos nevados")
     args = parser.parse_args()
     generar(args.iso, args.plantilla, args.destino,
             entrada=args.entrada, etiqueta=args.etiqueta, nombre=args.nombre, indice_elf=args.indice_elf,
-            superficie=args.superficie, copos=args.copos)
+            superficie=args.superficie, copos=args.copos, icerace=args.pilotos_nieve)

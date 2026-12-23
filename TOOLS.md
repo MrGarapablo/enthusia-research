@@ -47,10 +47,14 @@ export GT4R_DATA_DIR="$(mktemp -d)"
 BASE="$GT4R_DATA_DIR/template/crs/route5"
 python enthusia/tools/autumn_hill.py "$ISO" "$BASE" "$GT4R_DATA_DIR/mods/enth_seine" \
   --entrada 117 --etiqueta enth_seine --nombre "Route de la Seine" --indice-elf 5
+"$TOOL" extract "$GT4" crs/icerace "$GT4R_DATA_DIR/template"  # snow drivers, for Wintertraum
+python enthusia/tools/autumn_hill.py "$ISO" "$BASE" "$GT4R_DATA_DIR/mods/enth_wintertraum" \
+  --entrada 119 --etiqueta enth_wintertraum --nombre "Wintertraum" --indice-elf 7 \
+  --pilotos-nieve "$GT4R_DATA_DIR/template/crs/icerace.ad"
 python enthusia/tools/marco_strada.py "$ISO" "$BASE" "$GT4R_DATA_DIR/mods/marco"
 ```
 
-`--indice-elf` selects the sector timing table in the US executable. It differs from the disc entry: the index is the entry minus 112 (Mystic Caveway is entry 130 with `--indice-elf 18`; its reverse, 180, uses 68). `--superficie auto|asfalto|tierra|nieve` sets the road surface; `auto` reads each RNW4 cell's surface from the CSL strips (scene textures are the fallback) and writes `surface = dirt` or `snow` to the course file when loose surface covers at least 40% of the road, or `road = wet` on rainy tracks. See [track rendering notes](RESEARCH.md#track-rendering-notes) for fog, sun, material animation and AI line details. The second exporter builds Marco Strada at night (120). Use matching GT4R tools with upstream change #687 for loading mod AI lines from the virtual filesystem. Point-to-point finishes on Dragon Range require additional engine support. The temporary profile may be removed by the operating system.
+`--indice-elf` selects the sector timing table in the US executable. It differs from the disc entry: the index is the entry minus 112 (Mystic Caveway is entry 130 with `--indice-elf 18`; its reverse, 180, uses 68). `--superficie auto|asfalto|tierra|nieve` sets the road surface; `auto` reads each RNW4 cell's surface from the CSL strips (scene textures are the fallback) and writes `surface = dirt` or `snow` to the course file when loose surface covers at least 40% of the road, or `road = wet` on rainy tracks. On snowy tracks, `--pilotos-nieve` takes `crs/icerace.ad` from your own GT4 disc; without it the exporter prints a warning and AI cars enter corners too fast. See [track rendering notes](RESEARCH.md#track-rendering-notes) for fog, sun, material animation and AI line details. The second exporter builds Marco Strada at night (120). Use matching GT4R tools with upstream change #687 for loading mod AI lines from the virtual filesystem. Point-to-point finishes on Dragon Range require additional engine support. The temporary profile may be removed by the operating system.
 
 | Module | Purpose |
 |---|---|
